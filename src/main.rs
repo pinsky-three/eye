@@ -1,0 +1,65 @@
+mod data;
+mod scene;
+mod timeline;
+mod ui;
+
+use bevy::{prelude::*, window::WindowResizeConstraints, winit::WinitSettings};
+use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
+use data::Portfolio;
+use std::path::PathBuf;
+
+fn main() -> AppExit {
+    let mut args = std::env::args_os().skip(1);
+    let dir = args
+        .next()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data"));
+    if args.next().is_some() {
+        eprintln!("Usage: eye [data-directory]");
+        return AppExit::error();
+    }
+    let portfolio = match Portfolio::load(&dir) {
+        Ok(data) => data,
+        Err(error) => {
+            eprintln!("Could not load portfolio: {error}");
+            return AppExit::error();
+        }
+    };
+    App::new()
+        .insert_resource(ui::View::new(&portfolio))
+        .insert_resource(scene::Chart::new(&portfolio))
+        .insert_resource(portfolio)
+        .insert_resource(ClearColor(Color::srgb_u8(15, 21, 27)))
+        .insert_resource(WinitSettings::desktop_app())
+        .add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "Eye — Portfolio".into(),
+                        resolution: (1260, 800).into(),
+                        desired_maximum_frame_latency: std::num::NonZeroU32::new(1),
+                        resize_constraints: WindowResizeConstraints {
+                            min_width: 840.,
+                            min_height: 550.,
+                            ..default()
+                        },
+                        ..default()
+                    }),
+                    ..default()
+                })
+                // Submit this interaction's camera and UI together on the host thread.
+                .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>(),
+        )
+        .add_plugins((EguiPlugin::default(), scene::RibbonPlugin))
+        .add_systems(Startup, scene::setup)
+        .add_systems(
+            EguiPrimaryContextPass,
+            (
+                ui::configure.run_if(run_once),
+                ui::draw,
+                scene::scroll_layers,
+            )
+                .chain(),
+        )
+        .run()
+}

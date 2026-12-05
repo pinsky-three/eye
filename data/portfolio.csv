@@ -1,0 +1,12 @@
+symbol,name,category,currency,color
+PEN=X,US dollar / Peruvian sol,FX,PEN,92D8B0
+VOO,Vanguard S&P 500 ETF,ETF,USD,9CB7FF
+NVDA,NVIDIA,Stock,USD,C4DB77
+AMD,Advanced Micro Devices,Stock,USD,FF9A83
+GOOGL,Alphabet · Class A,Stock,USD,87CFFA
+ANT,Anthropic,Stock,USD,E8B9A1
+CBRS,Cerebras Systems,Stock,USD,BA9BF1
+BTC-USD,Bitcoin,Crypto,USD,F3BF6C
+AMZN,Amazon,Stock,USD,F299BC
+AVGO,Broadcom,Stock,USD,7ACCC9
+TSM,Taiwan Semiconductor,Stock,USD,B0AEDF
