@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reading a phase cycle · Eye</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --font-size-base: 1rem;
+      --background: #fff;
+      --foreground: #172f34;
+      --muted-foreground: #4c656c;
+      --border: #c5d2d4;
+      --viz-series-1: #11735e;
+      --viz-series-2: #376c9a;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #10171b; --foreground: #e7edef; --muted-foreground: #a5b7be;
+        --border: #3a505b; --viz-series-1: #91d9b7; --viz-series-2: #9abafa;
+      }
+    }
+    body { margin: 0; padding: 1rem; background: var(--background); color: var(--foreground); font: 1rem/1.5 system-ui, sans-serif; }
+    main { max-width: 48rem; margin: 1rem auto; }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: 1.55rem; }
+    h2 { font-size: 1.05rem; }
+    p { color: var(--muted-foreground); }
+    label { display: flex; justify-content: space-between; }
+    input { box-sizing: border-box; width: 100%; margin: .75rem 0; accent-color: var(--viz-series-1); }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .text-small { font-size: .75rem; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+    #eye-cycle-lesson { display: grid; gap: calc(var(--font-size-base) * .65); }
+    #eye-cycle-lesson .cycle-controls { display: flex; align-items: center; gap: 1rem; }
+    #eye-cycle-lesson .session-picker { flex: 1; min-width: 0; }
+    #eye-cycle-lesson .dial { flex: 0 0 82px; width: 82px; height: 82px; }
+    #eye-cycle-lesson .lane { display: grid; gap: .2rem; }
+    #eye-cycle-lesson .reading { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; flex-wrap: wrap; }
+    #eye-cycle-lesson .strip { display: block; width: 100%; height: 82px; overflow: visible; }
+    #eye-cycle-lesson .angle-strip { height: 107px; }
+    #eye-cycle-lesson .strip text, #eye-cycle-lesson .dial text { fill: var(--muted-foreground); }
+    #eye-cycle-lesson .axis { stroke: var(--border); stroke-width: 1; }
+    #eye-cycle-lesson .trace { stroke-width: 2.4; fill: none; stroke-linejoin: round; }
+    #eye-cycle-lesson .cursor { stroke: var(--foreground); stroke-width: 1; opacity: .55; stroke-dasharray: 3 4; }
+    #eye-cycle-lesson .marker { stroke: var(--background); stroke-width: 1.7; }
+    #eye-cycle-lesson .needle { transition: transform 140ms ease-out; transform-origin: 41px 41px; }
+    @media (prefers-reduced-motion: reduce) { #eye-cycle-lesson .needle { transition: none; } }
+  </style>
+</head>
+<body>
+<main id="eye-cycle-lesson">
+  <h1>One eight-session cycle, seen three ways</h1>
+  <p>This imaginary dollar starts at S/3.80. Move the slider to read its closing price, daily log return and phase on the same session.</p>
+  <div class="cycle-controls">
+    <div class="session-picker">
+      <label class="form-label" for="eye-cycle-session">Inspect session <output class="tabular-nums" id="eye-cycle-current" for="eye-cycle-session">5 of 17</output></label>
+      <input class="form-range" id="eye-cycle-session" type="range" min="1" max="17" step="1" value="5">
+    </div>
+    <svg class="dial" viewBox="0 0 82 82" role="img" aria-label="Phase dial. Right is the return crest, left is the trough.">
+      <circle cx="41" cy="41" r="26" fill="none" stroke="var(--border)" stroke-width="1.5"/>
+      <path d="M15 41H67 M41 15V67" fill="none" stroke="var(--border)"/>
+      <text x="41" y="12" text-anchor="middle" class="text-small">+90°</text>
+      <g class="needle" style="transform:rotate(-180deg)">
+        <line x1="41" y1="41" x2="67" y2="41" stroke="var(--viz-series-1)" stroke-width="2.5"/>
+        <circle cx="67" cy="41" r="4" fill="var(--viz-series-1)"/>
+      </g>
+      <circle cx="41" cy="41" r="2.5" fill="var(--foreground)"/>
+      <text x="41" y="80" text-anchor="middle" class="text-small">Phase</text>
+    </svg>
+  </div>
+  <div class="lane">
+    <div class="reading"><h2>Exchange rate</h2><output class="tabular-nums" id="eye-cycle-price"></output></div>
+    <svg class="strip" id="eye-cycle-price-plot" role="img" aria-label="Toy closing exchange rate in soles per US dollar."></svg>
+  </div>
+  <div class="lane">
+    <div class="reading"><h2>Daily return</h2><output class="tabular-nums" id="eye-cycle-return"></output></div>
+    <svg class="strip" id="eye-cycle-return-plot" role="img" aria-label="Daily log returns repeat every eight sessions."></svg>
+  </div>
+  <div class="lane">
+    <div class="reading"><h2>Phase of the return cycle</h2><output class="tabular-nums" id="eye-cycle-angle"></output></div>
+    <svg class="strip angle-strip" id="eye-cycle-phase-plot" role="img" aria-label="Wrapped phase from minus 180 to plus 180 degrees. Each day advances 45 degrees."></svg>
+  </div>
+  <p>Compare sessions 4 and 5 to see the angle wrap. Compare sessions 1 and 9 to see the same phase at two different prices.</p>
+  <div class="sr-only" aria-live="polite" id="eye-cycle-description"></div>
+</main>
+<script>
+(() => {
+  const root = document.getElementById('eye-cycle-lesson');
+  const el = id => root.querySelector('#eye-cycle-' + id);
+  const slider = el('session');
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const samples = [];
+  let close = 3.80;
+  for (let day = 1; day <= 17; day++) {
+    const unwrapped = (day - 1) * 45;
+    const phase = (unwrapped + 180) % 360 - 180;
+    const change = .25 + Math.cos(unwrapped * Math.PI / 180);
+    close *= Math.exp(change / 100);
+    samples.push({day, close, change, phase, unwrapped});
+  }
+  const signed = (v, digits = 0) => (v < 0 ? '−' : v > 0 ? '+' : '') + Math.abs(v).toFixed(digits);
+  const strips = [
+    {id:'price-plot', key:'close', bounds:[3.79,4.02], ticks:[3.80,3.90,4.00], label:v=>v.toFixed(2), color:'var(--viz-series-2)'},
+    {id:'return-plot', key:'change', bounds:[-.9,1.4], ticks:[-.75,0,1.25], label:v=>signed(v,v===0?0:2)+'%', color:'var(--viz-series-1)'},
+    {id:'phase-plot', key:'phase', bounds:[-180,180], ticks:[-180,0,180], label:v=>signed(v)+'°', color:'var(--viz-series-1)'}
+  ];
+  function mark(node, name, attrs, text) {
+    const child = document.createElementNS(svgNS, name);
+    for (const [key,value] of Object.entries(attrs)) child.setAttribute(key,String(value));
+    if (text !== undefined) child.textContent = text;
+    node.appendChild(child);
+    return child;
+  }
+  function paint(strip, selected) {
+    const svg = el(strip.id);
+    const width = Math.max(150, Math.round(svg.getBoundingClientRect().width));
+    const phase = strip.key === 'phase';
+    const height = phase ? 107 : 82;
+    const top = 9, bottom = phase ? 72 : 74;
+    const left = 62, right = width-12;
+    const x = day => left + (day-1)*(right-left)/16;
+    const y = value => bottom - (value-strip.bounds[0])/(strip.bounds[1]-strip.bounds[0])*(bottom-top);
+    svg.setAttribute('viewBox','0 0 '+width+' '+height);
+    svg.replaceChildren();
+    for (const tick of strip.ticks) {
+      mark(svg,'line',{x1:left,x2:right,y1:y(tick),y2:y(tick),class:'axis'});
+      mark(svg,'text',{x:left-8,y:y(tick)+4,'text-anchor':'end',class:'text-small tabular-nums'},strip.label(tick));
+    }
+    mark(svg,'line',{x1:x(selected.day),x2:x(selected.day),y1:top,y2:bottom,class:'cursor'});
+    let d = '';
+    for (const s of samples) {
+      if (phase && s.phase===-180) {
+        // These two points have the same angle, at opposite edges of the axis.
+        d += ' L '+x(s.day)+' '+y(180);
+        mark(svg,'circle',{cx:x(s.day),cy:y(180),r:3,fill:'var(--background)',stroke:strip.color});
+        d += ' M '+x(s.day)+' '+y(-180);
+      } else {
+        d += (d ? ' L ' : 'M ')+x(s.day)+' '+y(s[strip.key]);
+      }
+    }
+    mark(svg,'path',{d,stroke:strip.color,class:'trace'});
+    for (const s of samples) {
+      const dot = mark(svg,'circle',{cx:x(s.day),cy:y(s[strip.key]),r:2.2,fill:strip.color});
+      mark(dot,'title',{},'Session '+s.day+' · '+strip.label(s[strip.key]));
+    }
+    mark(svg,'circle',{cx:x(selected.day),cy:y(selected[strip.key]),r:5,fill:strip.color,class:'marker'});
+    if (phase) {
+      for (const day of [1,5,9,13,17]) mark(svg,'text',{x:x(day),y:91,'text-anchor':'middle',class:'text-small'},day);
+      mark(svg,'text',{x:(left+right)/2,y:106,'text-anchor':'middle',class:'text-small'},'Session');
+    }
+  }
+  function render() {
+    const s = samples[Number(slider.value)-1];
+    el('current').textContent = s.day+' of 17';
+    el('price').textContent = 'S/ '+s.close.toFixed(3)+' per USD';
+    el('return').textContent = signed(s.change,2)+'%';
+    el('angle').textContent = signed(s.phase)+'°';
+    slider.setAttribute('aria-valuetext','Session '+s.day+' of 17');
+    root.querySelector('.needle').style.transform = 'rotate('+(-s.unwrapped)+'deg)';
+    for (const strip of strips) paint(strip,s);
+    el('description').textContent = 'Session '+s.day+'. '+el('price').textContent+'. Daily return '+el('return').textContent+'. Phase '+el('angle').textContent+'.';
+  }
+  slider.addEventListener('input',render);
+  new ResizeObserver(render).observe(el('price-plot'));
+  render();
+})();
+</script>
+</body>
+</html>
