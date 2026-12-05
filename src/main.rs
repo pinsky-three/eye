@@ -1,10 +1,13 @@
 mod data;
+mod phase;
 mod scene;
 mod timeline;
 mod ui;
 
-use bevy::{prelude::*, window::WindowResizeConstraints, winit::WinitSettings};
-use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
+use bevy::{
+    asset::AssetEventSystems, prelude::*, window::WindowResizeConstraints, winit::WinitSettings,
+};
+use bevy_egui::{EguiPlugin, EguiPostUpdateSet, EguiPrimaryContextPass};
 use data::Portfolio;
 use std::path::PathBuf;
 
@@ -28,6 +31,7 @@ fn main() -> AppExit {
     App::new()
         .insert_resource(ui::View::new(&portfolio))
         .insert_resource(scene::Chart::new(&portfolio))
+        .init_resource::<phase::Phases>()
         .insert_resource(portfolio)
         .insert_resource(ClearColor(Color::srgb_u8(15, 21, 27)))
         .insert_resource(WinitSettings::desktop_app())
@@ -54,12 +58,17 @@ fn main() -> AppExit {
         .add_systems(Startup, scene::setup)
         .add_systems(
             EguiPrimaryContextPass,
-            (
-                ui::configure.run_if(run_once),
-                ui::draw,
-                scene::scroll_layers,
-            )
-                .chain(),
+            (ui::configure.run_if(run_once), ui::draw).chain(),
+        )
+        .add_systems(
+            PostUpdate,
+            // Register new meshes before Bevy gathers material changes and
+            // visible entities for this frame's render extraction.
+            (scene::phase_layers, scene::scroll_layers)
+                .chain()
+                .after(EguiPostUpdateSet::EndPass)
+                .before(AssetEventSystems)
+                .before(TransformSystems::Propagate),
         )
         .run()
 }

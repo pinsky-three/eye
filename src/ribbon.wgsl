@@ -13,7 +13,10 @@
 @vertex
 fn vertex(v: Vertex) -> VertexOutput {
     var local = v.position;
-    if local.y > 0.0 {
+    if v.uv.x < 0.0 {
+        // Phase meshes already carry their fixed degree-scale heights.
+        local.y += v.uv.y * (1.0 + 0.85 * selected);
+    } else if local.y > 0.0 {
         local.y = ((v.uv.x / scale.x - 1.0) * 100.0 - scale.y) * scale.z + v.uv.y * (1.0 + 0.85 * selected);
     }
     var out: VertexOutput;

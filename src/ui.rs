@@ -1,5 +1,6 @@
 use crate::data::{Asset, Portfolio};
-use crate::scene::{Chart, DEPTH, FADE_WIDTH, HEIGHT, WIDTH};
+use crate::phase::{PERIODS, Phases, Settings};
+use crate::scene::{Chart, DEPTH, FADE_WIDTH, HEIGHT, WIDTH, phase_y};
 use crate::timeline::Timeline;
 use bevy::prelude::*;
 use bevy_egui::{
@@ -21,9 +22,17 @@ enum RailDrag {
     End(f64),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Price,
+    Phase,
+}
+
 #[derive(Resource)]
 pub struct View {
     pub selected: usize,
+    pub mode: Mode,
+    pub phase: Settings,
     pub solo: bool,
     pub timeline: Timeline,
     rail_grab: Option<RailDrag>,
@@ -34,6 +43,8 @@ pub struct View {
 impl View {
     pub fn new(data: &Portfolio) -> Self {
         let mut view = Self {
+            mode: Mode::Phase,
+            phase: Settings::default(),
             selected: data
                 .assets
                 .iter()
@@ -61,6 +72,10 @@ fn tint(asset: &Asset) -> Color32 {
 
 fn pct(value: f64) -> String {
     format!("{value:+.2}%")
+}
+
+fn degrees(value: f32) -> String {
+    format!("{value:+.1}°")
 }
 
 fn label(text: impl Into<String>) -> RichText {
@@ -99,7 +114,7 @@ pub fn configure(mut contexts: EguiContexts) -> Result {
     Ok(())
 }
 
-fn header(ctx: &egui::Context) {
+fn header(ctx: &egui::Context, data: &Portfolio, view: &mut View) {
     egui::TopBottomPanel::top("header")
         .frame(panel())
         .show(ctx, |ui| {
@@ -128,16 +143,61 @@ fn header(ctx: &egui::Context) {
                 ui.label(label("/"));
                 ui.add_space(8.);
                 ui.label(RichText::new("Portfolio").size(15.).color(INK));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(label("Local CSV snapshot"));
-                    let (r, _) = ui.allocate_exact_size(vec2(7., 10.), egui::Sense::hover());
-                    ui.painter().circle_filled(r.center(), 2.5, MINT);
-                });
+                ui.separator();
+                ui.selectable_value(&mut view.mode, Mode::Price, "Price");
+                ui.selectable_value(&mut view.mode, Mode::Phase, "FFT phase");
+                if view.mode == Mode::Phase {
+                    ui.separator();
+                    ui.label(label("Cycle"));
+                    egui::ComboBox::from_id_salt("period")
+                        .width(86.)
+                        .selected_text(format!("{} sessions", view.phase.period))
+                        .show_ui(ui, |ui| {
+                            for period in PERIODS {
+                                ui.selectable_value(
+                                    &mut view.phase.period,
+                                    period,
+                                    format!("{period} sessions"),
+                                );
+                            }
+                        });
+                    ui.label(label("Benchmark"));
+                    egui::ComboBox::from_id_salt("benchmark")
+                        .width(80.)
+                        .selected_text(
+                            view.phase
+                                .benchmark
+                                .map_or("None", |i| &data.assets[i].symbol),
+                        )
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut view.phase.benchmark, None, "None");
+                            for (i, asset) in data.assets.iter().enumerate() {
+                                ui.selectable_value(
+                                    &mut view.phase.benchmark,
+                                    Some(i),
+                                    &asset.symbol,
+                                );
+                            }
+                        });
+                }
+                if ui.available_width() > 140. {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(label("Local CSV snapshot"));
+                        let (r, _) = ui.allocate_exact_size(vec2(7., 10.), egui::Sense::hover());
+                        ui.painter().circle_filled(r.center(), 2.5, MINT);
+                    });
+                }
             });
         });
 }
 
-fn assets_panel(ctx: &egui::Context, data: &Portfolio, chart: &Chart, view: &mut View) {
+fn assets_panel(
+    ctx: &egui::Context,
+    data: &Portfolio,
+    chart: &Chart,
+    phases: &Phases,
+    view: &mut View,
+) {
     egui::SidePanel::right("assets")
         .resizable(false)
         .exact_width(241.)
@@ -155,7 +215,11 @@ fn assets_panel(ctx: &egui::Context, data: &Portfolio, chart: &Chart, view: &mut
             ui.horizontal(|ui| {
                 ui.label(label("Symbol"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(label("Window change"));
+                    ui.label(label(if view.mode == Mode::Phase {
+                        "Inspected phase"
+                    } else {
+                        "Window change"
+                    }));
                 });
             });
             ui.add_space(6.);
@@ -209,20 +273,31 @@ fn assets_panel(ctx: &egui::Context, data: &Portfolio, chart: &Chart, view: &mut
                             FontId::proportional(12.),
                             MUTED,
                         );
-                        let change =
-                            chart.windows[i].map(|window| window.change(window.last.close));
+                        let (value, color) = if view.mode == Mode::Phase {
+                            let date = data.start + Days::new(view.timeline.inspected() as u64);
+                            phases
+                                .at(i, date)
+                                .map(|(_, r)| (degrees(r.degrees), tint(asset)))
+                        } else {
+                            chart.windows[i].map(|w| {
+                                let change = w.change(w.last.close);
+                                (
+                                    pct(change),
+                                    if change < 0. {
+                                        Color32::from_rgb(235, 164, 153)
+                                    } else {
+                                        MINT
+                                    },
+                                )
+                            })
+                        }
+                        .unwrap_or_else(|| ("—".into(), MUTED));
                         painter.text(
                             pos2(r.right() - 6., r.top() + 5.),
                             Align2::RIGHT_TOP,
-                            change.map_or_else(|| "—".into(), pct),
+                            value,
                             FontId::monospace(12.),
-                            if change.is_none() {
-                                MUTED
-                            } else if change.is_some_and(|c| c < 0.) {
-                                Color32::from_rgb(235, 164, 153)
-                            } else {
-                                MINT
-                            },
+                            color,
                         );
                         response.on_hover_ui(|ui| {
                             let first = asset.quotes[0];
@@ -249,7 +324,13 @@ fn field(ui: &mut egui::Ui, name: &str, value: impl Into<String>) {
     });
 }
 
-fn inspection(ctx: &egui::Context, data: &Portfolio, chart: &Chart, view: &mut View) {
+fn inspection(
+    ctx: &egui::Context,
+    data: &Portfolio,
+    chart: &Chart,
+    phases: &Phases,
+    view: &mut View,
+) {
     egui::TopBottomPanel::bottom("inspect")
         .frame(panel())
         .show(ctx, |ui| {
@@ -289,6 +370,38 @@ fn inspection(ctx: &egui::Context, data: &Portfolio, chart: &Chart, view: &mut V
                             .color(tint(asset)),
                     );
                 });
+                if view.mode == Mode::Phase {
+                    let point = phases.at(view.selected, date);
+                    let relative = view.phase.benchmark.is_some();
+                    field(
+                        ui,
+                        if relative { "Relative phase" } else { "Phase" },
+                        point.map_or_else(|| "—".into(), |(_, r)| degrees(r.degrees)),
+                    );
+                    field(
+                        ui,
+                        if relative { "Coherence" } else { "Amplitude" },
+                        point.map_or_else(
+                            || "—".into(),
+                            |(_, r)| {
+                                if relative {
+                                    format!("{:.2}", r.level)
+                                } else {
+                                    format!("{:.3}%", r.level)
+                                }
+                            },
+                        ),
+                    );
+                    field(
+                        ui,
+                        "Observation",
+                        point.map_or_else(
+                            || "No estimate".into(),
+                            |(d, _)| d.format("%d %b %y").to_string(),
+                        ),
+                    );
+                    return;
+                }
                 let digits = if asset.category == "FX" { 4 } else { 2 };
                 field(
                     ui,
@@ -387,8 +500,9 @@ fn axes(
     camera: &PlotCamera,
     data: &Portfolio,
     chart: &Chart,
-    time: &Timeline,
+    view: &View,
 ) {
+    let time = &view.timeline;
     let font = FontId::monospace(11.);
     let mut last_date = None;
     for step in 0..=4 {
@@ -416,20 +530,24 @@ fn axes(
     }
     for step in 0..=4 {
         let tick = chart.low + chart.tick * step as f64;
-        let p = camera.point(Vec3::new(
-            -WIDTH / 2. - FADE_WIDTH,
-            chart.y(tick),
-            -DEPTH / 2.,
-        ));
-        painter.text(
-            p - vec2(7., 0.),
-            Align2::RIGHT_CENTER,
-            format!(
+        let text = match view.mode {
+            Mode::Phase => format!("{}°", -180 + step * 90),
+            Mode::Price => format!(
                 "{}%",
                 format!("{tick:.2}")
                     .trim_end_matches('0')
                     .trim_end_matches('.')
             ),
+        };
+        let p = camera.point(Vec3::new(
+            -WIDTH / 2. - FADE_WIDTH,
+            HEIGHT * step as f32 / 4.,
+            -DEPTH / 2.,
+        ));
+        painter.text(
+            p - vec2(7., 0.),
+            Align2::RIGHT_CENTER,
+            text,
             font.clone(),
             MUTED,
         );
@@ -442,19 +560,25 @@ fn marker(
     data: &Portfolio,
     chart: &Chart,
     view: &View,
+    phases: &Phases,
     date: NaiveDate,
 ) {
     let asset = &data.assets[view.selected];
-    if let (Some(quote), Some(window)) = (asset.as_of(date), chart.windows[view.selected]) {
-        let x = view.timeline.fraction(data.day_center(quote.date));
+    let observation = match view.mode {
+        Mode::Price => asset
+            .as_of(date)
+            .zip(chart.windows[view.selected])
+            .map(|(q, w)| (q.date, chart.y(w.change(q.close)))),
+        Mode::Phase => phases
+            .at(view.selected, date)
+            .map(|(d, r)| (d, phase_y(r.degrees))),
+    };
+    if let Some((date, y)) = observation {
+        let x = view.timeline.fraction(data.day_center(date));
         if !(0.0..=1.0).contains(&x) {
             return;
         }
-        let p = camera.point(Vec3::new(
-            WIDTH * (x - 0.5),
-            chart.y(window.change(quote.close)),
-            chart.lanes[view.selected],
-        ));
+        let p = camera.point(Vec3::new(WIDTH * (x - 0.5), y, chart.lanes[view.selected]));
         let color = tint(asset);
         painter.circle_filled(p, 4.5, PANEL);
         painter.circle_stroke(p, 4., Stroke::new(1.7_f32, color));
@@ -577,15 +701,21 @@ pub fn draw(
     mut contexts: EguiContexts,
     data: Res<Portfolio>,
     mut chart: ResMut<Chart>,
+    mut phases: ResMut<Phases>,
     mut view: ResMut<View>,
     mut camera: Single<(&mut Transform, &mut Projection), With<Camera3d>>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     let initial_dates = view.timeline.dates(&data);
-    chart.update(&data, initial_dates);
-    header(ctx);
-    assets_panel(ctx, &data, &chart, &mut view);
-    inspection(ctx, &data, &chart, &mut view);
+    header(ctx, &data, &mut view);
+    if view.mode == Mode::Phase && phases.settings != Some(view.phase) {
+        phases.calculate(&data, view.phase);
+    }
+    if view.mode == Mode::Price {
+        chart.update(&data, initial_dates);
+    }
+    assets_panel(ctx, &data, &chart, &phases, &mut view);
+    inspection(ctx, &data, &chart, &phases, &mut view);
     let canvas = Color32::from_rgb(15, 21, 27);
     egui::TopBottomPanel::top("chart_heading")
         .frame(
@@ -596,7 +726,7 @@ pub fn draw(
         .show_separator_line(false)
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Price history").size(31.).strong().color(INK));
+                ui.label(RichText::new(if view.mode == Mode::Phase { "FFT phase" } else { "Price history" }).size(31.).strong().color(INK));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .add(egui::Button::new("Solo asset").selected(view.solo))
@@ -617,14 +747,20 @@ pub fn draw(
                     }
                 });
             });
-            ui.label(label(format!(
-                "{} – {}   /   Daily closes",
-                initial_dates.0.format("%d %b %Y"),
-                initial_dates.1.format("%d %b %Y")
-            )));
+            let metric = if view.mode == Mode::Phase { "Daily log returns" } else { "Daily closes" };
+            ui.label(label(format!("{} – {}   /   {metric}",
+                initial_dates.0.format("%d %b %Y"), initial_dates.1.format("%d %b %Y"))));
             ui.add_space(8.);
-            ui.label(label("Change from window opening close (%)"))
-                .on_hover_text("Both fading edges follow nearby recorded closes. Beyond a series’ history, the fade holds its first or last close.");
+            if view.mode == Mode::Phase {
+                let legend = match view.phase.benchmark {
+                    Some(i) => format!("Phase vs {} (°)   ·   Positive = asset leads   ·   Opacity = coherence", data.assets[i].symbol),
+                    None => "Cycle phase (°)   ·   0° = crest   ·   Opacity = relative amplitude".into(),
+                };
+                ui.label(label(legend)).on_hover_text(format!("Needs {} prior returns. Comparisons use shared quote dates. Market closing times may differ.", view.phase.required_returns()));
+            } else {
+                ui.label(label("Change from window opening close (%)"))
+                    .on_hover_text("Both fading edges follow nearby recorded closes. Beyond a series’ history, the fade holds its first or last close.");
+            }
         });
     egui::TopBottomPanel::bottom("navigation")
         .frame(
@@ -689,28 +825,53 @@ pub fn draw(
             if dates != initial_dates {
                 ctx.request_repaint();
             }
-            chart.update(&data, dates);
+            if view.mode == Mode::Price {
+                chart.update(&data, dates);
+            }
             let frame = PlotCamera::fit(plot, &view);
             let (transform, projection) = &mut *camera;
             frame.apply(ctx.content_rect(), transform, projection);
             let painter = ui.painter_at(plot);
-            axes(&painter, &frame, &data, &chart, &view.timeline);
+            axes(&painter, &frame, &data, &chart, &view);
             marker(
                 &painter,
                 &frame,
                 &data,
                 &chart,
                 &view,
+                &phases,
                 data.start + Days::new(view.timeline.inspected() as u64),
             );
-            if view.solo && chart.windows[view.selected].is_none() {
-                painter.text(
-                    plot.center(),
-                    Align2::CENTER_CENTER,
+            let empty = if view.mode == Mode::Phase {
+                let has_reading = |series: &[crate::phase::Point]| {
+                    let a = series.partition_point(|p| p.date < dates.0);
+                    let b = series.partition_point(|p| p.date <= dates.1);
+                    series[a..b].iter().any(|p| p.reading.is_some())
+                };
+                let any = if view.solo {
+                    has_reading(&phases.series[view.selected])
+                } else {
+                    phases.series.iter().any(|s| has_reading(s))
+                };
+                (!any).then(|| {
+                    format!(
+                        "No phase estimate in this window · {} returns needed",
+                        view.phase.required_returns()
+                    )
+                })
+            } else {
+                (view.solo && chart.windows[view.selected].is_none()).then(|| {
                     format!(
                         "No {} closes in this window",
                         data.assets[view.selected].symbol
-                    ),
+                    )
+                })
+            };
+            if let Some(message) = empty {
+                painter.text(
+                    plot.center(),
+                    Align2::CENTER_CENTER,
+                    message,
                     FontId::proportional(16.),
                     INK,
                 );

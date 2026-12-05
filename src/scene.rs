@@ -1,5 +1,6 @@
 use crate::data::{Portfolio, Quote};
-use crate::ui::View;
+use crate::phase::{Phases, Point, Settings};
+use crate::ui::{Mode, View};
 use bevy::{
     asset::{RenderAssetUsages, load_internal_asset, uuid_handle},
     core_pipeline::tonemapping::Tonemapping,
@@ -185,6 +186,7 @@ impl Plugin for RibbonPlugin {
 #[derive(Component)]
 pub struct Chunk {
     pub asset: usize,
+    mode: Mode,
     span: ChunkSpan,
 }
 
@@ -308,6 +310,7 @@ pub fn setup(
             commands.spawn((
                 Chunk {
                     asset: i,
+                    mode: Mode::Price,
                     span: ChunkSpan::Observations {
                         first: data.day_center(quotes[first].date),
                         last: data.day_center(quotes[last].date),
@@ -333,7 +336,11 @@ pub fn setup(
             ),
         ] {
             commands.spawn((
-                Chunk { asset: i, span },
+                Chunk {
+                    asset: i,
+                    span,
+                    mode: Mode::Price,
+                },
                 Mesh3d(meshes.add(ribbon(std::slice::from_ref(quote), asset.rgb))),
                 MeshMaterial3d(material.clone()),
                 Transform::default(),
@@ -363,6 +370,139 @@ pub fn setup(
     ));
 }
 
+pub fn phase_y(degrees: f32) -> f32 {
+    HEIGHT * (degrees + 180.) / 360.
+}
+
+// A wrapped angle crosses the top and bottom edges at the same instant.
+fn wrap_crossing(a: f32, b: f32) -> Option<(f32, f32)> {
+    if (b - a).abs() <= 180. {
+        return None;
+    }
+    let edge = if a > b { 180. } else { -180. };
+    let delta = b + 2. * edge - a;
+    let t = if delta == 0. { 0.5 } else { (edge - a) / delta };
+    Some((t, edge))
+}
+
+fn phase_mesh(points: &[Point], rgb: [u8; 3]) -> Option<Mesh> {
+    let mut positions = Vec::new();
+    let mut colors = Vec::new();
+    let mut uv = Vec::new();
+    let mut indices = Vec::new();
+    let color = linear(rgb, 1.);
+    let day = |p: &Point| (p.date - points[0].date).num_days() as f32;
+    let mut strip = |a: (f32, f32, f32), b: (f32, f32, f32)| {
+        let base = positions.len() as u32;
+        for (x, degrees, strength) in [a, b] {
+            let y = phase_y(degrees);
+            for (height, offset, alpha) in [
+                (HEIGHT / 2., 0., 0.04),
+                (y, 0., 0.17),
+                (y, -0.045, 1.),
+                (y, 0.045, 1.),
+            ] {
+                positions.push([x, height, 0.]);
+                uv.push([-1., offset]);
+                colors.push([color[0], color[1], color[2], alpha * strength.sqrt()]);
+            }
+        }
+        for j in [base, base + 2] {
+            indices.extend([j, j + 4, j + 5, j, j + 5, j + 1]);
+        }
+    };
+    for (i, p) in points.iter().enumerate() {
+        let Some(r) = p.reading else {
+            continue;
+        };
+        let a = (day(p), r.degrees, r.strength);
+        let Some((next, s)) = points.get(i + 1).and_then(|q| Some((q, q.reading?))) else {
+            if i == 0 || points[i - 1].reading.is_none() {
+                strip((a.0 - 0.12, a.1, a.2), (a.0 + 0.12, a.1, a.2));
+            }
+            continue;
+        };
+        let b = (day(next), s.degrees, s.strength);
+        if let Some((t, edge)) = wrap_crossing(a.1, b.1) {
+            let x = a.0 + t * (b.0 - a.0);
+            let strength = a.2 + t * (b.2 - a.2);
+            strip(a, (x, edge, strength));
+            strip((x, -edge, strength), b);
+        } else {
+            strip(a, b);
+        }
+    }
+    if indices.is_empty() {
+        return None;
+    }
+    Some(
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+        .with_inserted_indices(Indices::U32(indices)),
+    )
+}
+
+pub fn phase_layers(
+    mut commands: Commands,
+    phases: Res<Phases>,
+    data: Res<Portfolio>,
+    handles: Res<LayerMaterials>,
+    old: Query<(Entity, &Chunk)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    if !phases.is_changed() || phases.settings.is_none() {
+        return;
+    }
+    for (entity, chunk) in &old {
+        if chunk.mode == Mode::Phase {
+            commands.entity(entity).despawn();
+        }
+    }
+    for (asset, points) in phases.series.iter().enumerate() {
+        let mut first = 0;
+        while first < points.len() {
+            let count = points[first..]
+                .partition_point(|p| (p.date - points[first].date).num_days() < CHUNK_DAYS);
+            let last = (first + count).min(points.len() - 1);
+            if let Some(mesh) = phase_mesh(&points[first..=last], data.assets[asset].rgb) {
+                let span = ChunkSpan::Observations {
+                    first: data.day_center(points[first].date),
+                    last: data.day_center(points[last].date),
+                };
+                commands.spawn((
+                    Chunk {
+                        asset,
+                        mode: Mode::Phase,
+                        span,
+                    },
+                    Mesh3d(meshes.add(mesh)),
+                    MeshMaterial3d(handles.0[asset].clone()),
+                    Transform::default(),
+                    Visibility::Hidden,
+                ));
+            }
+            if last + 1 == points.len() {
+                break;
+            }
+            first = last;
+        }
+    }
+}
+
+#[derive(PartialEq)]
+pub struct LayerState {
+    viewport: (f64, f64),
+    selected: usize,
+    solo: bool,
+    mode: Mode,
+    settings: Settings,
+}
+
 pub fn scroll_layers(
     view: Res<View>,
     data: Res<Portfolio>,
@@ -370,46 +510,63 @@ pub fn scroll_layers(
     handles: Res<LayerMaterials>,
     mut materials: ResMut<Assets<RibbonMaterial>>,
     mut chunks: Query<(&Chunk, &mut Transform, &mut Visibility)>,
-    mut previous: Local<Option<(f64, f64, usize, bool)>>,
+    mut previous: Local<Option<LayerState>>,
 ) {
     let time = &view.timeline;
     let solo = view.solo.then_some(view.selected);
-    let state = (time.left, time.span, view.selected, view.solo);
-    if *previous == Some(state) {
+    let state = LayerState {
+        viewport: (time.left, time.span),
+        selected: view.selected,
+        solo: view.solo,
+        mode: view.mode,
+        settings: view.phase,
+    };
+    if previous.as_ref() == Some(&state) {
         return;
     }
     *previous = Some(state);
     for (i, (stats, handle)) in chart.windows.iter().zip(&handles.0).enumerate() {
-        if let Some(stats) = stats {
+        let (scale, fade_edges) = if view.mode == Mode::Phase {
+            (
+                Vec4::new(1., 0., 1., FADE_WIDTH),
+                Vec2::new(-WIDTH / 2., WIDTH / 2.),
+            )
+        } else if let Some(stats) = stats {
             let scale = Vec4::new(
                 stats.base.close as f32,
                 chart.low as f32,
                 HEIGHT / (4. * chart.tick) as f32,
                 FADE_WIDTH,
             );
-            let selected = f32::from(i == view.selected);
             let quotes = &data.assets[i].quotes;
             let x_at = |q: &Quote| WIDTH * (time.fraction(data.day_center(q.date)) - 0.5);
-            let fade_edges = Vec2::new(
-                x_at(&quotes[0]).max(-WIDTH / 2.),
-                x_at(quotes.last().unwrap()).min(WIDTH / 2.),
-            );
-            if materials.get(handle).is_some_and(|m| {
-                m.scale != scale || m.selected != selected || m.fade_edges != fade_edges
-            }) {
-                let material = materials.get_mut(handle).unwrap();
-                material.scale = scale;
-                material.selected = selected;
-                material.fade_edges = fade_edges;
-            }
+            (
+                scale,
+                Vec2::new(
+                    x_at(&quotes[0]).max(-WIDTH / 2.),
+                    x_at(quotes.last().unwrap()).min(WIDTH / 2.),
+                ),
+            )
+        } else {
+            continue;
+        };
+        let selected = f32::from(i == view.selected);
+        if materials.get(handle).is_some_and(|m| {
+            m.scale != scale || m.selected != selected || m.fade_edges != fade_edges
+        }) {
+            let material = materials.get_mut(handle).unwrap();
+            material.scale = scale;
+            material.selected = selected;
+            material.fade_edges = fade_edges;
         }
     }
     let scale = WIDTH / time.span as f32;
     let fade_days = time.span * f64::from(FADE_WIDTH / WIDTH);
     for (chunk, mut pose, mut visibility) in &mut chunks {
         let (first, last, x_scale) = chunk.span.placement(fade_days, scale);
-        let visible = solo.is_none_or(|i| i == chunk.asset)
-            && chart.windows[chunk.asset].is_some()
+        let visible = chunk.mode == view.mode
+            && solo.is_none_or(|i| i == chunk.asset)
+            && (view.mode == Mode::Phase || chart.windows[chunk.asset].is_some())
             && first <= time.right() + fade_days
             && last >= time.left - fade_days;
         visibility.set_if_neq(if visible {
@@ -427,5 +584,19 @@ pub fn scroll_layers(
                 .with_scale(Vec3::new(x_scale, 1., 1.)),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phase_wraps_at_the_boundary_in_both_directions() {
+        assert_eq!(wrap_crossing(175., -165.), Some((0.25, 180.)));
+        assert_eq!(wrap_crossing(-165., 175.), Some((0.75, -180.)));
+        assert_eq!(wrap_crossing(-180., 180.), Some((0.5, -180.)));
+        assert_eq!(wrap_crossing(80., -20.), None);
+        assert_eq!((phase_y(-180.), phase_y(180.)), (0., HEIGHT));
     }
 }
