@@ -2,15 +2,21 @@
 
 Eye is a native Bevy viewer for a portfolio of stocks, ETFs, crypto and FX. Each colored layer traces one asset’s daily closing price on a shared calendar. At the default window size the chart opens on the latest six months. Scrolling moves that interval through ten years of daily observations. All layers share a percentage scale for the visible interval.
 
-## Run
+## Quick start
 
-Run the release build from the project root.
+Install Git and the current stable Rust toolchain, which includes Cargo. [Rust installer](https://rustup.rs/)
+
+Clone the repository and launch the viewer with the bundled prices.
 
 ```sh
+git clone https://github.com/pinsky-three/eye.git
+cd eye
 cargo run --release --locked
 ```
 
-The first build downloads Rust dependencies. The viewer reads its price history entirely from local files.
+The first build downloads and compiles the dependencies, then opens the chart in a desktop window. For later launches, run `cargo run --release --locked` from the same directory. The viewer reads its prices from local CSVs and works offline once built.
+
+## Explore the chart
 
 - Scroll the mouse wheel or swipe horizontally or vertically over the chart to travel through time. Scroll up for earlier dates. Drag the middle of the highlighted interval in the year rail to move faster, click the rail to jump, or choose **Latest** to return to the end.
 - Use **+**, **−**, or a trackpad pinch to change the spacing between days. Drag either end of the highlighted interval to resize it from one side. Choose **10Y** to fit the entire available snapshot. The full-history view stays fitted when you resize the window. Drag the chart to orbit. **Reset view** restores the initial viewing angle and day spacing.
