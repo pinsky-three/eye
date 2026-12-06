@@ -1,6 +1,6 @@
 # Eye
 
-Eye is a native Bevy viewer for stocks, ETFs, crypto and FX. Each colored layer shows one asset on a shared calendar. The viewer opens on the FFT phase of each asset’s own returns. Choose **Price** for closing-price history, shown as a percentage change over the visible interval. Both views share the same scrolling timeline and inspector.
+Eye is a Bevy viewer for stocks, ETFs, crypto and FX that runs on the desktop and in a browser. Each colored layer shows one asset on a shared calendar. The viewer opens on the FFT phase of each asset’s own returns. Choose **Price** for closing-price history, shown as a percentage change over the visible interval. Both views share the same scrolling timeline and inspector.
 
 ## Quick start
 
@@ -15,6 +15,34 @@ cargo run --release --locked
 ```
 
 The first build downloads and compiles the dependencies, then opens the chart in a desktop window. For later launches, run `cargo run --release --locked` from the same directory. The viewer reads its prices from local CSVs and works offline once built.
+
+## Run in a browser
+
+From the repository root, install the WebAssembly target and the CLI version matching `Cargo.lock`, build the two browser bundles, and start the Axum server.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install --locked wasm-bindgen-cli --version 0.2.128
+./scripts/build-web.sh
+cargo run --locked -p eye-server
+```
+
+Open the [local viewer](http://127.0.0.1:3000/). The chart, FFT analysis, timeline and inspector all run in the browser. Axum serves the page, the renderer bundle, the portfolio manifest and one CSV per listed asset. The font and ribbon shader are compiled into each bundle. Changing the CSVs takes effect on page reload. Rebuild the bundles after changing the viewer code. The build script accepts an alternate CLI path in `WASM_BINDGEN`.
+
+The page checks for a WebGPU adapter before downloading a renderer. With no adapter it selects WebGL2. If the WebGPU device fails during startup, the page reloads once in WebGL2 mode. The server serves compressed bundles to browsers that support gzip. To exercise the fallback directly, open the [WebGL2 viewer](http://127.0.0.1:3000/?renderer=webgl2). For WebGPU outside localhost, serve over HTTPS. [Bevy’s browser renderer notes](https://github.com/bevyengine/bevy/blob/v0.18.1/examples/README.md#webgl2-and-webgpu) · [WebGPU browser requirements](https://developer.mozilla.org/en-US/docs/Web/API/WebGPU_API)
+
+The server defaults to loopback on port 3000. Set `PORT` to listen on all interfaces on that port, or set `EYE_BIND` to override the full listen address. Configure `EYE_DATA_DIR` to serve a different snapshot and `EYE_WASM_DIR` to relocate the generated bundles (default `target/eye-web`). The HTML and bootstrap JavaScript are included in the server binary.
+
+## Run with Docker
+
+From the repository root, build the image and start the browser viewer. Docker builds the Axum server and both WebAssembly renderers from source. The first build also compiles Bevy.
+
+```sh
+docker build -t eye:local .
+docker run --rm --read-only -p 127.0.0.1:8080:8080 eye:local
+```
+
+Open the [container viewer](http://127.0.0.1:8080/). The image includes the bundled CSV snapshot and runs without a server GPU. For hosting settings, health checks and a private Cloud Run example, see the [container deployment guide](docs/deployment.md).
 
 ## Explore the chart
 

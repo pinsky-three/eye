@@ -146,7 +146,7 @@ pub struct RibbonMaterial {
     scale: Vec4,
     #[uniform(1)]
     selected: f32,
-    #[uniform(2)]
+    #[uniform(1)]
     fade_edges: Vec2,
     sort_bias: f32,
 }

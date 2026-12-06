@@ -45,38 +45,72 @@ pub struct Portfolio {
     pub end: NaiveDate,
 }
 
-fn read_csv<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Vec<T>, String> {
+fn parse_csv<T: serde::de::DeserializeOwned>(path: &Path, bytes: &[u8]) -> Result<Vec<T>, String> {
     csv::ReaderBuilder::new()
         .trim(csv::Trim::All)
-        .from_path(path)
-        .and_then(|mut reader| reader.deserialize().collect())
+        .from_reader(bytes)
+        .deserialize()
+        .collect::<Result<_, _>>()
         .map_err(|error| format!("{}: {error}", path.display()))
 }
 
+fn parse_manifest(path: &Path, bytes: &[u8]) -> Result<Vec<Entry>, String> {
+    let entries: Vec<Entry> = parse_csv(path, bytes)?;
+    let mut symbols = HashSet::new();
+    for entry in &entries {
+        let symbol = &entry.symbol;
+        if symbol.is_empty()
+            || !symbol
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-=.^_".contains(&c))
+            || !symbols.insert(symbol)
+        {
+            return Err(format!(
+                "Invalid or duplicate symbol in portfolio.csv: {symbol:?}"
+            ));
+        }
+    }
+    Ok(entries)
+}
+
 impl Portfolio {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load(dir: &Path) -> Result<Self, String> {
-        let entries: Vec<Entry> = read_csv(&dir.join("portfolio.csv"))?;
-        let mut symbols = HashSet::new();
-        let mut assets = Vec::new();
+        let read = |p: &Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+        let manifest = dir.join("portfolio.csv");
+        let entries = parse_manifest(&manifest, &read(&manifest)?)?;
+        let mut series = Vec::with_capacity(entries.len());
         for entry in entries {
+            let path = dir.join("prices").join(format!("{}.csv", entry.symbol));
+            let quotes = parse_csv(&path, &read(&path)?)?;
+            series.push((entry, quotes));
+        }
+        Self::from_series(series)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub async fn fetch() -> Result<Self, String> {
+        let path = "/data/portfolio.csv";
+        let manifest = crate::web::fetch_text(path).await?;
+        let entries = parse_manifest(Path::new(path), manifest.as_bytes())?;
+        let requests = entries.into_iter().map(|entry| async move {
+            let path = format!("/data/prices/{}.csv", entry.symbol);
+            let csv = crate::web::fetch_text(&path).await?;
+            let quotes = parse_csv(Path::new(&path), csv.as_bytes())?;
+            Ok::<_, String>((entry, quotes))
+        });
+        Self::from_series(futures_util::future::try_join_all(requests).await?)
+    }
+
+    fn from_series(series: Vec<(Entry, Vec<Quote>)>) -> Result<Self, String> {
+        let mut assets = Vec::with_capacity(series.len());
+        for (entry, mut quotes) in series {
             let symbol = entry.symbol;
-            if symbol.is_empty()
-                || !symbol
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"-=.^_".contains(&c))
-                || !symbols.insert(symbol.clone())
-            {
-                return Err(format!(
-                    "Invalid or duplicate symbol in portfolio.csv: {symbol:?}"
-                ));
-            }
             let hex = entry.color.trim_start_matches('#');
             let value = u32::from_str_radix(hex, 16)
                 .ok()
                 .filter(|_| hex.len() == 6)
                 .ok_or_else(|| format!("{symbol}: expected a six-digit RGB color"))?;
-            let mut quotes: Vec<Quote> =
-                read_csv(&dir.join("prices").join(format!("{symbol}.csv")))?;
             quotes.sort_by_key(|quote| quote.date);
             if quotes.is_empty() {
                 return Err(format!("{symbol}: price file is empty"));

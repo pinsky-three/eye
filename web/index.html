@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f151b">
+  <title>Eye — Portfolio</title>
+  <style>
+    html, body, main { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #0f151b; }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+    #status { position: absolute; inset: 0; display: grid; place-content: center; padding: 2rem;
+      margin: 0; color: #ccd9dc; background: #0f151b; font: 1rem/1.5 system-ui, sans-serif; }
+    #status[hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <canvas id="eye" tabindex="0" aria-label="Interactive portfolio price and FFT phase viewer"></canvas>
+    <p id="status" role="status">Loading portfolio viewer…</p>
+    <noscript>This viewer requires JavaScript and WebAssembly.</noscript>
+  </main>
+  <script type="module" src="/viewer.js"></script>
+</body>
+</html>
