@@ -7,17 +7,14 @@ WORKDIR /src
 ENV CARGO_BUILD_JOBS=4
 RUN rustup target add wasm32-unknown-unknown
 COPY Cargo.lock ./
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    version="$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)" && \
+RUN version="$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)" && \
     cargo install --locked wasm-bindgen-cli --version "=${version}"
 COPY Cargo.toml ./
 COPY server/ server/
 COPY assets/ assets/
 COPY src/ src/
 COPY scripts/build-web.sh scripts/build-web.sh
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target,id=eye-wasm-target,sharing=locked \
-    sh scripts/build-web.sh && cp -R target/eye-web /bundles
+RUN sh scripts/build-web.sh && mv target/eye-web /bundles && rm -rf target
 
 FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS server
 ARG BUILDARCH TARGETARCH
@@ -38,10 +35,8 @@ COPY Cargo.toml Cargo.lock ./
 COPY src/main.rs src/main.rs
 COPY server/ server/
 COPY web/ web/
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target,id=eye-server-${TARGETARCH},sharing=locked \
-    target="$(cat /rust-target)" && cargo build --locked --release -p eye-server --target "$target" && \
-    cp "target/$target/release/eye-server" /eye-server
+RUN target="$(cat /rust-target)" && cargo build --locked --release -p eye-server --target "$target" && \
+    mv "target/$target/release/eye-server" /eye-server && rm -rf /src/target
 
 FROM gcr.io/distroless/cc-debian12:nonroot
 WORKDIR /app

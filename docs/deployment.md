@@ -19,6 +19,12 @@ docker run --rm --read-only -p 127.0.0.1:8080:8080 \
   --mount "type=bind,src=$PWD/data,dst=/app/data,readonly" eye:local
 ```
 
+## Deploy on Railway
+
+Connect the service to this repository and keep the repository root as the build directory. Railway detects the Dockerfile and uses its entrypoint. Set the service health check path to `/healthz`. The server reads Railway’s `PORT` at startup.
+
+The Dockerfile uses standard Docker layer caching so the same file can build in any Railway service. Railway requires service-specific IDs for explicit cache mounts. [Railway Dockerfile reference](https://docs.railway.com/builds/dockerfiles)
+
 ## Example deployment on Google Cloud Run
 
 Use an authenticated Google Cloud CLI, a project with billing and the Cloud Run and Artifact Registry APIs enabled, and a Docker-format Artifact Registry repository. Your account needs permission to push images, deploy the service and invoke it. Replace the example values with yours and choose a new tag for each release.
