@@ -1,6 +1,6 @@
 use crate::data::{Portfolio, Quote};
 use crate::phase::{Phases, Point, Settings};
-use crate::ui::{Mode, View};
+use crate::ui::{Dimension, Mode, View};
 use bevy::{
     asset::{RenderAssetUsages, load_internal_asset, uuid_handle},
     core_pipeline::tonemapping::Tonemapping,
@@ -41,6 +41,7 @@ pub struct Chart {
     pub lanes: Vec<f32>,
     pub windows: Vec<Option<WindowQuotes>>,
     dates: Option<(NaiveDate, NaiveDate)>,
+    scaled_assets: Vec<usize>,
 }
 
 impl Chart {
@@ -72,17 +73,20 @@ impl Chart {
             lanes,
             windows: vec![None; peaks.len()],
             dates: None,
+            scaled_assets: vec![],
         }
     }
 
-    pub fn update(&mut self, data: &Portfolio, dates: (NaiveDate, NaiveDate)) {
-        if self.dates == Some(dates) {
+    pub fn update(&mut self, data: &Portfolio, dates: (NaiveDate, NaiveDate), scaled: &[usize]) {
+        if self.dates == Some(dates) && self.scaled_assets == scaled {
             return;
         }
         self.dates = Some(dates);
+        self.scaled_assets.clear();
+        self.scaled_assets.extend_from_slice(scaled);
         let (start, end) = dates;
         let (mut low, mut high) = (0_f64, 0_f64);
-        for (asset, stats) in data.assets.iter().zip(&mut self.windows) {
+        for (i, (asset, stats)) in data.assets.iter().zip(&mut self.windows).enumerate() {
             let quotes = &asset.quotes;
             if quotes[0].date > end || quotes.last().unwrap().date < start {
                 *stats = None;
@@ -96,6 +100,10 @@ impl Chart {
                 base: quotes[first],
                 last: quotes[stop - 1],
             };
+            *stats = Some(window);
+            if !scaled.is_empty() && !scaled.contains(&i) {
+                continue;
+            }
             let mut include = |price| {
                 let value = window.change(price);
                 low = low.min(value);
@@ -112,7 +120,6 @@ impl Chart {
             if let Some(&next) = quotes.get(stop) {
                 include(interpolate(window.last, next, end, 1.));
             }
-            *stats = Some(window);
         }
         // Four fixed grid divisions. Round outwards so every visible ridge fits.
         let rough = ((high - low) / 4.).max(0.125);
@@ -257,6 +264,9 @@ fn ribbon(quotes: &[Quote], rgb: [u8; 3]) -> Mesh {
     .with_inserted_indices(Indices::U32(indices))
 }
 
+#[derive(Component)]
+pub struct ChartGrid;
+
 fn grid(chart: &Chart) -> Mesh {
     let mut positions = Vec::new();
     let mut colors = Vec::new();
@@ -281,7 +291,7 @@ fn grid(chart: &Chart) -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
 
-pub fn setup(
+pub fn load_layers(
     mut commands: Commands,
     data: Res<Portfolio>,
     chart: Res<Chart>,
@@ -351,12 +361,16 @@ pub fn setup(
     }
     commands.insert_resource(LayerMaterials(handles));
     commands.spawn((
+        ChartGrid,
         Mesh3d(meshes.add(grid(&chart))),
         MeshMaterial3d(materials.add(StandardMaterial {
             unlit: true,
             ..default()
         })),
     ));
+}
+
+pub fn spawn_camera(mut commands: Commands) {
     commands.spawn((
         Camera3d::default(),
         Tonemapping::None,
@@ -375,7 +389,7 @@ pub fn phase_y(degrees: f32) -> f32 {
 }
 
 // A wrapped angle crosses the top and bottom edges at the same instant.
-fn wrap_crossing(a: f32, b: f32) -> Option<(f32, f32)> {
+pub(crate) fn wrap_crossing(a: f32, b: f32) -> Option<(f32, f32)> {
     if (b - a).abs() <= 180. {
         return None;
     }
@@ -447,17 +461,25 @@ fn phase_mesh(points: &[Point], rgb: [u8; 3]) -> Option<Mesh> {
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Bevy injects scene system parameters"
+)]
 pub fn phase_layers(
     mut commands: Commands,
     phases: Res<Phases>,
     data: Res<Portfolio>,
     handles: Res<LayerMaterials>,
     old: Query<(Entity, &Chunk)>,
+    view: Res<View>,
+    mut built: Local<Option<Settings>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
-    if !phases.is_changed() || phases.settings.is_none() {
+    if view.dimension != Dimension::Layers || view.mode != Mode::Phase || *built == phases.settings
+    {
         return;
     }
+    *built = phases.settings;
     for (entity, chunk) in &old {
         if chunk.mode == Mode::Phase {
             commands.entity(entity).despawn();
@@ -497,12 +519,18 @@ pub fn phase_layers(
 #[derive(PartialEq)]
 pub struct LayerState {
     viewport: (f64, f64),
+    value_scale: (f64, f64),
     selected: usize,
-    solo: bool,
+    visible: Vec<usize>,
+    dimension: Dimension,
     mode: Mode,
     settings: Settings,
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Bevy injects scene system parameters"
+)]
 pub fn scroll_layers(
     view: Res<View>,
     data: Res<Portfolio>,
@@ -511,13 +539,18 @@ pub fn scroll_layers(
     mut materials: ResMut<Assets<RibbonMaterial>>,
     mut chunks: Query<(&Chunk, &mut Transform, &mut Visibility)>,
     mut previous: Local<Option<LayerState>>,
+    mut grid: Single<&mut Visibility, (With<ChartGrid>, Without<Chunk>)>,
 ) {
     let time = &view.timeline;
-    let solo = view.solo.then_some(view.selected);
+    let visible: Vec<_> = (0..data.assets.len())
+        .filter(|&i| view.visible(i))
+        .collect();
     let state = LayerState {
         viewport: (time.left, time.span),
+        value_scale: (chart.low, chart.tick),
         selected: view.selected,
-        solo: view.solo,
+        visible,
+        dimension: view.dimension,
         mode: view.mode,
         settings: view.phase,
     };
@@ -525,6 +558,17 @@ pub fn scroll_layers(
         return;
     }
     *previous = Some(state);
+    grid.set_if_neq(if view.dimension == Dimension::Flat {
+        Visibility::Hidden
+    } else {
+        Visibility::Visible
+    });
+    if view.dimension == Dimension::Flat {
+        for (_, _, mut vis) in &mut chunks {
+            vis.set_if_neq(Visibility::Hidden);
+        }
+        return;
+    }
     for (i, (stats, handle)) in chart.windows.iter().zip(&handles.0).enumerate() {
         let (scale, fade_edges) = if view.mode == Mode::Phase {
             (
@@ -565,7 +609,7 @@ pub fn scroll_layers(
     for (chunk, mut pose, mut visibility) in &mut chunks {
         let (first, last, x_scale) = chunk.span.placement(fade_days, scale);
         let visible = chunk.mode == view.mode
-            && solo.is_none_or(|i| i == chunk.asset)
+            && view.visible(chunk.asset)
             && (view.mode == Mode::Phase || chart.windows[chunk.asset].is_some())
             && first <= time.right() + fade_days
             && last >= time.left - fade_days;

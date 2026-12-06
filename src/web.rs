@@ -35,7 +35,18 @@ pub async fn load_snapshot() -> Result<BrowserPortfolio, JsError> {
 #[wasm_bindgen]
 impl BrowserPortfolio {
     pub fn start(self) {
-        crate::run(self.0, "/data".into());
+        // egui's first pass can precede winit's initial resize notification.
+        let size = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.get_element_by_id("eye"))
+            .map(|c| {
+                (
+                    c.client_width().max(1) as u32,
+                    c.client_height().max(1) as u32,
+                )
+            })
+            .unwrap_or((1260, 800));
+        crate::run(self.0, "/data".into(), size);
     }
 }
 

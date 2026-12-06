@@ -1,6 +1,6 @@
 # Eye
 
-Eye is a Bevy viewer for stocks, ETFs, crypto and FX that runs on the desktop and in a browser. Each colored layer shows one asset on a shared calendar. The viewer opens on the FFT phase of each asset’s own returns. Choose **Price** for closing-price history, shown as a percentage change over the visible interval. Both views share the same scrolling timeline and inspector.
+Eye is a Bevy viewer for stocks, ETFs, crypto and FX that runs on the desktop and in a browser. On a phone it opens on 90 calendar days of closing prices in 2D. Larger screens open on the layered 3D FFT phase chart. Both projections share the timeline, inspection date, and analysis settings.
 
 ## Quick start
 
@@ -46,17 +46,23 @@ Open the [container viewer](http://127.0.0.1:8080/). The image includes the bund
 
 ## Explore the chart
 
-- In **FFT phase**, choose a **Period** of 3, 8, 16, 32, 64, 128, 256, 512 or 1,024 observed sessions. Set **Window** to 2–8 cycles to choose how much history to use. Leave **Benchmark** at **None** to explore each asset independently, or select a symbol to compare every layer with it. Changing these settings keeps the date range and inspection date.
-- Scroll the mouse wheel or swipe horizontally or vertically over the chart to travel through time. Scroll up for earlier dates. Drag the middle of the highlighted interval in the year rail to move faster, click the rail to jump, or choose **Latest** to return to the end.
-- Use **+**, **−**, or a trackpad pinch to change the spacing between days. Drag either end of the highlighted interval to resize it from one side. Choose **10Y** to fit the entire available snapshot. The full-history view stays fitted when you resize the window. Drag the chart to orbit. **Reset view** restores the initial viewing angle and day spacing.
-- Click an asset to identify its layer or choose **Solo asset** to isolate it. In **Price**, the baseline is the last close on or before the first visible day. A newly listed asset uses its first available close. Hover over an asset for its full-history price change and coverage dates.
-- Drag **Inspect date** to read the selected layer. **Observation** shows the date of the underlying sample. Scrolling keeps the inspector at the same relative position in the interval.
+| Control | How to use it |
+| --- | --- |
+| **Price / FFT phase** | Choose closing prices or the phase of a cycle in daily log returns. **2D / 3D** changes the rendering in place. |
+| **Assets** | On a phone, tap the ticker above the chart. Select a primary asset and optionally **Compare** up to two others. Compare traces are independent of the FFT benchmark. In desktop 3D the sidebar selects a layer and **Solo asset** isolates it. |
+| **Price scale** | A single 2D line uses the asset’s quoted price (PEN per USD for PEN=X). Compared lines and 3D price layers use percentage change from the last close on or before the visible start, or the first available close for a new listing. |
+| **Inspect** | Tap the plot to inspect a date. The readout shows the actual observation date if it differs, as on an exchange holiday. In FFT it includes amplitude or benchmark coherence. |
+| **Navigate** | Swipe horizontally to pan. Pinch at a date to zoom around it. In 3D, enable **Orbit** to rotate by touch, then turn it off to pan again. On a desktop, scroll to pan and drag a 3D chart to rotate. |
+| **Range** | **+** and **−** zoom, **10Y** fits the available history, and **Latest** returns to the last date at the current zoom. With the timeline overview visible, drag its highlight to pan or its ends to change the range. |
+| **Settings** | Show or hide **Assets**, **Inspector**, **Events**, and **Timeline overview** independently. **Focus** temporarily hides secondary panels. **Exit focus** restores them. Panel choices apply to the current session, with separate compact and wide layouts. |
 
-Both views fade at the edges of the plotted interval. The price view briefly holds the first or last close beyond an asset’s history. The phase view draws the fade only where phase estimates exist.
+In **FFT phase**, open **Settings** to choose a **Period** of 3, 8, 16, 32, 64, 128, 256, 512 or 1,024 observed sessions and a **Window** of 2–8 cycles. Choose **Benchmark** to compare against a reference asset. Gaps indicate unavailable estimates. The angle wraps at ±180°. A brighter trace indicates greater relative amplitude, or greater coherence with a benchmark.
+
+The 3D ribbons fade at both ends of the visible interval. The price ribbon briefly holds the first or last close beyond an asset’s history. The phase ribbon fades only where phase estimates exist.
 
 ## Dates of interest
 
-Click **Events** below the chart to find price moves, phase reversals or benchmark correlation changes for the selected asset. Use **Markers** to add routine crossings, disclosures or headlines to the timeline. **Nearby** shows calendar dates and publications within three days of the inspected date. The bundled event archive includes US and Peruvian calendars and eight SEC filing examples. [Rules, Bitcoin walkthrough and historical import commands](docs/events.md)
+On phones, enable **Events** in **Settings**. Open **Events** below the chart to find price moves, phase reversals or benchmark correlation changes for the selected asset. Use **Markers** to add routine crossings, disclosures or headlines to the timeline. **Nearby** shows calendar dates and publications within three days of the inspected date. The bundled event archive includes US and Peruvian calendars and eight SEC filing examples. [Rules, Bitcoin walkthrough and historical import commands](docs/events.md)
 
 ## Reading FFT phase
 
@@ -68,7 +74,7 @@ A cycle uses each asset’s observed sessions, including weekends for Bitcoin. C
 
 Follow a dollar through an eight-session toy cycle, then reproduce the VOO and PEN=X benchmark readings from the bundled CSVs. The guide includes the price, daily return, phase and coherence equations. The interactive example opens locally in a browser. [FFT phase guide](docs/fft-phase.md) · [Interactive toy market](docs/reading-a-phase-cycle.html)
 
-To compare window lengths, select **BTC-USD**, turn on **Solo asset**, set **Period** to **512 sessions** and inspect **25 Sep 2023**. Switch **Window** between 2, 3 and 4 cycles to see how much the phase depends on the lookback. [Worked Bitcoin example](docs/fft-phase.md#choosing-how-many-cycles-to-use)
+To compare window lengths, select **BTC-USD** in **FFT phase**. In desktop 3D, turn on **Solo asset**. Open **Settings**, set **Period** to **512 sessions** and inspect **25 Sep 2023**. Switch **Window** between 2, 3 and 4 cycles to see how much the phase depends on the lookback. [Worked Bitcoin example](docs/fft-phase.md#choosing-how-many-cycles-to-use)
 
 ## Bundled snapshot
 
@@ -96,6 +102,6 @@ The viewer takes the trailing ten calendar years ending on the latest quote acro
 
 ## Rendering
 
-At startup, Eye uploads each asset’s daily samples in indexed ribbon meshes covering roughly 90 days apiece. Adjacent meshes share one quote at their seam. While scrolling, Bevy draws the chunks intersecting the measured interval and its two short fades. A shader positions the ridge from the original close and tapers its opacity to zero at both edges. Scroll and zoom reuse the GPU geometry.
+In 2D, the viewer caches a screen-space mesh for the visible traces. Moving the inspection cursor reuses it. The first time 3D is shown, Eye uploads each asset’s daily samples in indexed ribbon meshes covering roughly 90 days apiece. Adjacent meshes share one quote at their seam. While scrolling, Bevy draws the chunks intersecting the measured interval and its two short fades. A shader positions the ridge from the original close and tapers its opacity to zero at both edges. Scroll and zoom reuse the GPU geometry.
 
 The chart looks up visible dates with binary search and updates the opening close and common vertical scale when the visible days change. Depth order stays fixed while panning. Bevy uses an event-driven window loop so input can wake the viewer while it is idle.

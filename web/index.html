@@ -2,11 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0f151b">
   <title>Eye — Portfolio</title>
   <style>
     html, body, main { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #0f151b; }
+    body { box-sizing: border-box; height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+    main { position: relative; }
     canvas { display: block; width: 100%; height: 100%; touch-action: none; }
     #status { position: absolute; inset: 0; display: grid; place-content: center; padding: 2rem;
       margin: 0; color: #ccd9dc; background: #0f151b; font: 1rem/1.5 system-ui, sans-serif; }

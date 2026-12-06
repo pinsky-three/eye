@@ -58,6 +58,28 @@ impl Timeline {
         self.go_to(left);
     }
 
+    // Layout changes only change the pixel-to-day conversion. Both bounds and
+    // the inspected date stay fixed when a panel opens or the phone rotates.
+    pub fn fit_axis(&mut self, width: f64) {
+        self.axis_pixels = width.max(1.);
+        self.day_spacing = (self.span < self.total).then_some(self.axis_pixels / self.span);
+    }
+
+    pub fn latest_days(&mut self, days: f64) {
+        self.set_interval((self.total - days).max(0.), self.total);
+        self.cursor = 1.;
+    }
+
+    pub fn zoom_at(&mut self, factor: f64, fraction: f64) {
+        if !factor.is_finite() || factor <= 0. || factor == 1. {
+            return;
+        }
+        let anchor = fraction.clamp(0., 1.);
+        let span = (self.span / factor).clamp(self.minimum_span(), self.total);
+        let left = (self.left + (self.span - span) * anchor).clamp(0., self.total - span);
+        self.set_interval(left, left + span);
+    }
+
     fn minimum_span(&self) -> f64 {
         (self.axis_pixels / 20.).clamp(1., self.total)
     }
@@ -218,6 +240,26 @@ mod tests {
         assert_eq!((t.inspected(), t.left), (42, left));
         t.reveal(3651);
         assert_eq!((t.inspected(), t.span), (3651, span));
+    }
+
+    #[test]
+    fn compact_range_and_pinch_anchor_survive_layout_changes() {
+        let mut t = Timeline::new(3651);
+        t.latest_days(90.);
+        t.fit_axis(320.);
+        assert_eq!(t.span, 90.);
+        assert_eq!(t.days(), 3562..=3651);
+        t.go_to(1000.);
+        t.inspect(1040);
+        t.fit_axis(720.);
+        assert_eq!((t.left, t.span, t.inspected()), (1000., 90., 1040));
+        let midpoint = t.left + 0.3 * t.span;
+        t.zoom_at(2., 0.3);
+        assert_eq!(t.span, 45.);
+        assert_eq!(midpoint, t.left + 0.3 * t.span);
+        t.fit_history();
+        t.fit_axis(320.);
+        assert_eq!(t.days(), 0..=3651);
     }
 
     #[test]

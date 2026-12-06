@@ -34,26 +34,34 @@ fn main() -> AppExit {
             return AppExit::error();
         }
     };
-    run(portfolio, dir)
+    run(portfolio, dir, (1260, 800))
 }
 
 // The page loads the snapshot before starting the browser event loop.
 #[cfg(target_arch = "wasm32")]
 fn main() {}
 
-fn run(portfolio: Portfolio, data_root: std::path::PathBuf) -> AppExit {
+fn run(portfolio: Portfolio, data_root: std::path::PathBuf, size: (u32, u32)) -> AppExit {
     let plugins = DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
             title: "Eye — Portfolio".into(),
-            resolution: (1260, 800).into(),
+            resolution: size.into(),
             #[cfg(target_arch = "wasm32")]
             canvas: Some("#eye".into()),
             #[cfg(target_arch = "wasm32")]
             fit_canvas_to_parent: true,
             desired_maximum_frame_latency: std::num::NonZeroU32::new(1),
             resize_constraints: WindowResizeConstraints {
-                min_width: 840.,
-                min_height: 550.,
+                min_width: if cfg!(target_arch = "wasm32") {
+                    1.
+                } else {
+                    320.
+                },
+                min_height: if cfg!(target_arch = "wasm32") {
+                    1.
+                } else {
+                    280.
+                },
                 ..default()
             },
             ..default()
@@ -66,7 +74,7 @@ fn run(portfolio: Portfolio, data_root: std::path::PathBuf) -> AppExit {
     let mut app = App::new();
     #[cfg(target_arch = "wasm32")]
     app.add_systems(Last, web::notify_ready.run_if(run_once));
-    app.insert_resource(ui::View::new(&portfolio))
+    app.insert_resource(ui::View::new(&portfolio, size))
         .insert_resource(event_ui::EventPanel::new(data_root))
         .insert_resource(scene::Chart::new(&portfolio))
         .init_resource::<phase::Phases>()
@@ -75,7 +83,8 @@ fn run(portfolio: Portfolio, data_root: std::path::PathBuf) -> AppExit {
         .insert_resource(WinitSettings::desktop_app())
         .add_plugins(plugins)
         .add_plugins((EguiPlugin::default(), scene::RibbonPlugin))
-        .add_systems(Startup, scene::setup)
+        .add_systems(Startup, scene::spawn_camera)
+        .add_systems(Last, redraw_after_resize)
         .add_systems(
             EguiPrimaryContextPass,
             (ui::configure.run_if(run_once), ui::draw).chain(),
@@ -84,11 +93,28 @@ fn run(portfolio: Portfolio, data_root: std::path::PathBuf) -> AppExit {
             PostUpdate,
             // Register new meshes before Bevy gathers material changes and
             // visible entities for this frame's render extraction.
-            (scene::phase_layers, scene::scroll_layers)
+            (
+                scene::load_layers
+                    .run_if(|view: Res<ui::View>| view.dimension == ui::Dimension::Layers)
+                    .run_if(not(resource_exists::<scene::LayerMaterials>)),
+                scene::phase_layers.run_if(resource_exists::<scene::LayerMaterials>),
+                scene::scroll_layers.run_if(resource_exists::<scene::LayerMaterials>),
+            )
                 .chain()
                 .after(EguiPostUpdateSet::EndPass)
                 .before(AssetEventSystems)
                 .before(TransformSystems::Propagate),
         )
         .run()
+}
+
+// The camera updates its viewport after the egui pass. A reactive window
+// needs one more frame to lay out the chart in the new logical viewport.
+fn redraw_after_resize(
+    mut resized: MessageReader<bevy::window::WindowResized>,
+    mut redraw: MessageWriter<bevy::window::RequestRedraw>,
+) {
+    if resized.read().count() > 0 {
+        redraw.write(bevy::window::RequestRedraw);
+    }
 }

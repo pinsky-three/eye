@@ -1,3 +1,6 @@
+mod controls;
+mod flat;
+
 use crate::data::{Asset, Portfolio};
 use crate::phase::{PERIODS, Phases, Settings, WINDOW_CYCLES};
 use crate::scene::{Chart, DEPTH, FADE_WIDTH, HEIGHT, WIDTH, phase_y};
@@ -28,12 +31,52 @@ pub enum Mode {
     Phase,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Dimension {
+    Flat,
+    Layers,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sheet {
+    Assets,
+    Settings,
+}
+
+#[derive(Clone, Copy)]
+struct Panels {
+    assets: bool,
+    inspector: bool,
+    events: bool,
+    overview: bool,
+}
+
+impl Panels {
+    fn new(visible: bool) -> Self {
+        Self {
+            assets: visible,
+            inspector: visible,
+            events: visible,
+            overview: visible,
+        }
+    }
+}
+
 #[derive(Resource)]
 pub struct View {
     pub selected: usize,
     pub mode: Mode,
     pub phase: Settings,
     pub solo: bool,
+    pub dimension: Dimension,
+    pub compact: bool,
+    comparisons: Vec<usize>,
+    panels: [Panels; 2],
+    focus: bool,
+    sheet: Option<Sheet>,
+    touch_orbit: bool,
+    pinching: bool,
+    show_readout: bool,
     pub timeline: Timeline,
     rail_grab: Option<RailDrag>,
     yaw: f32,
@@ -41,7 +84,7 @@ pub struct View {
 }
 
 impl View {
-    pub fn new(data: &Portfolio) -> Self {
+    pub fn new(data: &Portfolio, size: (u32, u32)) -> Self {
         let mut view = Self {
             mode: Mode::Phase,
             phase: Settings::default(),
@@ -52,12 +95,55 @@ impl View {
                 .unwrap_or(0),
             timeline: Timeline::new(data.days()),
             rail_grab: None,
+            dimension: Dimension::Layers,
+            compact: false,
+            comparisons: vec![],
+            panels: [Panels::new(true), Panels::new(false)],
+            focus: false,
+            sheet: None,
+            touch_orbit: false,
+            pinching: false,
+            show_readout: false,
             solo: false,
             yaw: 0.,
             pitch: 0.,
         };
+        view.compact = Self::compact_size(size.0 as f32, size.1 as f32);
+        if view.compact {
+            view.dimension = Dimension::Flat;
+            view.mode = Mode::Price;
+            view.timeline.latest_days(90.);
+        }
         view.reset_camera();
         view
+    }
+
+    fn compact_size(width: f32, height: f32) -> bool {
+        width < 760. || height < 500.
+    }
+
+    pub fn visible(&self, i: usize) -> bool {
+        if self.compact || self.dimension == Dimension::Flat {
+            self.selected == i || self.comparisons.contains(&i)
+        } else {
+            !self.solo || self.selected == i
+        }
+    }
+
+    pub fn choose(&mut self, selected: usize) {
+        self.selected = selected;
+        self.comparisons.retain(|i| *i != selected);
+    }
+
+    pub fn reveal(&mut self, day: i64) {
+        self.timeline.reveal(day);
+        self.show_readout = true;
+    }
+
+    fn latest(&mut self) {
+        let end = self.timeline.total;
+        self.timeline.go_to(end);
+        self.timeline.inspect(end as i64 - 1);
     }
 
     fn reset_camera(&mut self) {
@@ -114,98 +200,6 @@ pub fn configure(mut contexts: EguiContexts) -> Result {
     Ok(())
 }
 
-fn header(ctx: &egui::Context, data: &Portfolio, view: &mut View) {
-    egui::TopBottomPanel::top("header")
-        .frame(panel())
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(30., 26.), egui::Sense::hover());
-                // Stacked profiles echo the mesh layers in the plot.
-                for (n, color) in [
-                    (0, MINT),
-                    (1, Color32::from_rgb(102, 165, 148)),
-                    (2, Color32::from_rgb(70, 115, 113)),
-                ] {
-                    let x = r.left() + 1.;
-                    let y = r.top() + 8. + n as f32 * 4.;
-                    let points = vec![
-                        pos2(x, y),
-                        pos2(x + 11., y - 6.),
-                        pos2(x + 23., y),
-                        pos2(x + 12., y + 6.),
-                        pos2(x, y),
-                    ];
-                    ui.painter()
-                        .add(egui::Shape::line(points, Stroke::new(1.3_f32, color)));
-                }
-                ui.label(RichText::new("Eye").strong().size(21.).color(INK));
-                ui.add_space(8.);
-                ui.label(label("/"));
-                ui.add_space(8.);
-                ui.label(RichText::new("Portfolio").size(15.).color(INK));
-                ui.separator();
-                ui.selectable_value(&mut view.mode, Mode::Price, "Price");
-                ui.selectable_value(&mut view.mode, Mode::Phase, "FFT phase");
-                if view.mode == Mode::Phase {
-                    ui.separator();
-                    ui.label(label("Period"));
-                    egui::ComboBox::from_id_salt("period")
-                        .width(108.)
-                        .selected_text(format!("{} sessions", view.phase.period))
-                        .show_ui(ui, |ui| {
-                            for period in PERIODS {
-                                ui.selectable_value(
-                                    &mut view.phase.period,
-                                    period,
-                                    format!("{period} sessions"),
-                                );
-                            }
-                        });
-                    ui.label(label("Window"));
-                    egui::ComboBox::from_id_salt("window_cycles")
-                        .width(76.)
-                        .selected_text(format!("{} cycles", view.phase.cycles))
-                        .show_ui(ui, |ui| {
-                            for cycles in WINDOW_CYCLES {
-                                ui.selectable_value(
-                                    &mut view.phase.cycles,
-                                    cycles,
-                                    format!("{cycles} cycles"),
-                                );
-                            }
-                        })
-                        .response
-                        .on_hover_text("Number of whole cycles in each trailing FFT window");
-                    ui.label(label("Benchmark"));
-                    egui::ComboBox::from_id_salt("benchmark")
-                        .width(80.)
-                        .selected_text(
-                            view.phase
-                                .benchmark
-                                .map_or("None", |i| &data.assets[i].symbol),
-                        )
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut view.phase.benchmark, None, "None");
-                            for (i, asset) in data.assets.iter().enumerate() {
-                                ui.selectable_value(
-                                    &mut view.phase.benchmark,
-                                    Some(i),
-                                    &asset.symbol,
-                                );
-                            }
-                        });
-                }
-                if ui.available_width() > 140. {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(label("Local CSV snapshot"));
-                        let (r, _) = ui.allocate_exact_size(vec2(7., 10.), egui::Sense::hover());
-                        ui.painter().circle_filled(r.center(), 2.5, MINT);
-                    });
-                }
-            });
-        });
-}
-
 fn assets_panel(
     ctx: &egui::Context,
     data: &Portfolio,
@@ -248,7 +242,7 @@ fn assets_panel(
                             egui::Sense::click(),
                         );
                         if response.clicked() {
-                            view.selected = i;
+                            view.choose(i);
                         }
                         let selected = view.selected == i;
                         let painter = ui.painter_at(r);
@@ -458,6 +452,7 @@ struct PlotCamera {
     up: Vec3,
     center: egui::Pos2,
     pixels: f32,
+    vertical_pixels: f32,
 }
 
 impl PlotCamera {
@@ -468,21 +463,31 @@ impl PlotCamera {
         let direction = Vec3::new(sy * cp, sp, cy * cp);
         let up = direction.cross(right);
         let extent = Vec3::new(WIDTH + 2. * FADE_WIDTH, HEIGHT, DEPTH);
-        let pixels = ((rect.width() - 110.).max(40.) / right.abs().dot(extent))
-            .min((rect.height() - 78.).max(40.) / up.abs().dot(extent));
+        let pixels = ((rect.width() - if view.compact { 64. } else { 110. }).max(1.)
+            / right.abs().dot(extent))
+        .min((rect.height() - 48.).max(1.) / up.abs().dot(extent));
         Self {
             target: Vec3::Y * (HEIGHT * 0.5),
             direction,
             right,
             up,
-            center: rect.center(),
+            center: rect.center() + vec2(if view.compact { 18. } else { 0. }, -4.),
             pixels,
+            vertical_pixels: if rect.width() < 760. {
+                ((rect.height() - 58.).max(1.) / up.abs().dot(extent)).min(pixels * 3.5)
+            } else {
+                pixels
+            },
         }
     }
 
     fn point(&self, world: Vec3) -> egui::Pos2 {
         let delta = world - self.target;
-        self.center + vec2(delta.dot(self.right), -delta.dot(self.up)) * self.pixels
+        self.center
+            + vec2(
+                delta.dot(self.right) * self.pixels,
+                -delta.dot(self.up) * self.vertical_pixels,
+            )
     }
 
     fn apply(
@@ -493,7 +498,8 @@ impl PlotCamera {
     ) {
         transform.set_if_neq(
             Transform::from_translation(self.target + self.direction * 40.)
-                .looking_at(self.target, Vec3::Y),
+                .looking_at(self.target, Vec3::Y)
+                .with_scale(Vec3::new(1., self.pixels / self.vertical_pixels, 1.)),
         );
         let origin = Vec2::new(
             (self.center.x - screen.left()) / screen.width(),
@@ -520,8 +526,9 @@ fn axes(
     let time = &view.timeline;
     let font = FontId::monospace(11.);
     let mut last_date = None;
-    for step in 0..=4 {
-        let offset = ((time.left + time.span * step as f64 / 4. - 0.5).round() as i64)
+    let count = ((camera.pixels * WIDTH / 85.) as usize).clamp(1, 4);
+    for step in 0..=count {
+        let offset = ((time.left + time.span * step as f64 / count as f64 - 0.5).round() as i64)
             .clamp(*time.days().start(), *time.days().end());
         if last_date == Some(offset) {
             continue;
@@ -529,7 +536,7 @@ fn axes(
         last_date = Some(offset);
         let date = data.start + Days::new(offset as u64);
         let p = camera.point(Vec3::new(
-            WIDTH * (step as f32 / 4. - 0.5),
+            WIDTH * (step as f32 / count as f32 - 0.5),
             -0.07,
             DEPTH / 2.,
         ));
@@ -597,8 +604,11 @@ fn marker(
         let color = tint(asset);
         painter.circle_filled(p, 4.5, PANEL);
         painter.circle_stroke(p, 4., Stroke::new(1.7_f32, color));
-        let label_pos = p + vec2(10., -12.);
+        let mut label_pos = p + vec2(10., -12.);
         let galley = painter.layout_no_wrap(asset.symbol.clone(), FontId::monospace(12.), color);
+        if label_pos.x + galley.size().x > painter.clip_rect().right() {
+            label_pos.x = p.x - galley.size().x - 10.;
+        }
         let bounds = egui::Rect::from_min_size(label_pos, galley.size());
         painter.rect_filled(bounds.expand2(vec2(4., 2.)), 2., PANEL);
         painter.galley(label_pos, galley, color);
@@ -607,7 +617,7 @@ fn marker(
 
 fn time_rail(ui: &mut egui::Ui, data: &Portfolio, view: &mut View) {
     let (rect, response) = ui.allocate_exact_size(
-        vec2(ui.available_width(), 37.),
+        vec2(ui.available_width(), if view.compact { 44. } else { 37. }),
         egui::Sense::click_and_drag(),
     );
     let time = &mut view.timeline;
@@ -629,10 +639,18 @@ fn time_rail(ui: &mut egui::Ui, data: &Portfolio, view: &mut View) {
     let day_at = |x: f32| f64::from((x - track.left()) / track.width()) * time.total;
     let drag_at = |pointer: egui::Pos2| {
         let day = day_at(pointer.x);
-        let hit = 5.;
-        if thumb.y_range().contains(pointer.y) && (pointer.x - thumb.left()).abs() <= hit {
+        let hit = if view.compact {
+            (thumb.width() / 3.).min(22.)
+        } else {
+            5.
+        };
+        if (view.compact || thumb.y_range().contains(pointer.y))
+            && (pointer.x - thumb.left()).abs() <= hit
+        {
             RailDrag::Start(time.left - day)
-        } else if thumb.y_range().contains(pointer.y) && (pointer.x - thumb.right()).abs() <= hit {
+        } else if (view.compact || thumb.y_range().contains(pointer.y))
+            && (pointer.x - thumb.right()).abs() <= hit
+        {
             RailDrag::End(time.right() - day)
         } else {
             let grab = if thumb.x_range().contains(pointer.x) {
@@ -712,6 +730,70 @@ fn time_rail(ui: &mut egui::Ui, data: &Portfolio, view: &mut View) {
         );
 }
 
+fn interact(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    axis: egui::Rangef,
+    view: &mut View,
+    blocked: bool,
+) {
+    let response = ui.interact(rect, ui.id().with("chart"), egui::Sense::click_and_drag());
+    let width = axis.span().max(1.);
+    view.timeline.fit_axis(f64::from(width));
+    if blocked {
+        view.pinching = false;
+        return;
+    }
+    let fraction = |x: f32| f64::from(((x - axis.min) / width).clamp(0., 1.));
+    if let Some(touch) = ui.input(|i| i.multi_touch()) {
+        if rect.contains(touch.start_pos) {
+            view.pinching = true;
+            view.timeline.pan(-f64::from(touch.translation_delta.x));
+            view.timeline
+                .zoom_at(f64::from(touch.zoom_delta), fraction(touch.center_pos.x));
+        }
+        return;
+    }
+    let touching = ui.input(|i| i.any_touches());
+    if view.pinching {
+        if !touching {
+            view.pinching = false;
+        }
+        return;
+    }
+    if response.dragged() {
+        let delta = response.drag_delta();
+        if view.dimension == Dimension::Layers && (!touching && !view.compact || view.touch_orbit) {
+            view.yaw = (view.yaw - delta.x * 0.007).clamp(-1.2, 1.2);
+            view.pitch = (view.pitch + delta.y * 0.006).clamp(0.08, 1.3);
+        } else {
+            view.timeline.pan(-f64::from(delta.x));
+        }
+    }
+    if response.clicked()
+        && let Some(p) = response.interact_pointer_pos()
+    {
+        let day = (view.timeline.left + fraction(p.x) * view.timeline.span).floor() as i64;
+        view.timeline.inspect(day);
+        view.show_readout = true;
+    }
+    if response.hovered() && !touching {
+        let (scroll, zoom) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta()));
+        let delta = if scroll.x.abs() > scroll.y.abs() {
+            scroll.x
+        } else {
+            scroll.y
+        };
+        view.timeline.pan(-f64::from(delta));
+        let f = response.hover_pos().map_or(0.5, |p| fraction(p.x));
+        view.timeline.zoom_at(f64::from(zoom), f);
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Bevy injects dashboard system parameters"
+)]
 pub fn draw(
     mut contexts: EguiContexts,
     data: Res<Portfolio>,
@@ -720,188 +802,131 @@ pub fn draw(
     mut events: ResMut<crate::event_ui::EventPanel>,
     mut view: ResMut<View>,
     mut camera: Single<(&mut Transform, &mut Projection), With<Camera3d>>,
+    mut flat: Local<flat::FlatChart>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
-    let initial_dates = view.timeline.dates(&data);
-    header(ctx, &data, &mut view);
-    if phases.settings != Some(view.phase) {
+    let screen = ctx.content_rect();
+    view.compact = View::compact_size(screen.width(), screen.height());
+    let compact = view.compact;
+    let touch = compact || ctx.input(|i| i.has_touch_screen());
+    ctx.style_mut(|s| {
+        s.spacing.interact_size = if touch {
+            vec2(44., 44.)
+        } else {
+            vec2(40., 24.)
+        };
+        s.spacing.item_spacing = if compact { vec2(4., 2.) } else { vec2(8., 4.) };
+    });
+    controls::header(ctx, &data, &mut view);
+    controls::sheet(ctx, &data, &mut view);
+    let panels = if view.focus {
+        Panels::new(false)
+    } else {
+        view.panels[compact as usize]
+    };
+    if (view.mode == Mode::Phase || panels.events) && phases.settings != Some(view.phase) {
         phases.calculate(&data, view.phase);
     }
+    let dates = view.timeline.dates(&data);
+    let selected = view.selected;
+    let mut scaled: Vec<_> = (0..data.assets.len())
+        .filter(|&i| view.visible(i))
+        .collect();
     if view.mode == Mode::Price {
-        chart.update(&data, initial_dates);
+        chart.update(&data, dates, &scaled);
     }
-    assets_panel(ctx, &data, &chart, &phases, &mut view);
-    inspection(ctx, &data, &chart, &phases, &mut view);
-    events.show(ctx, &data, &phases, &mut view);
-    let canvas = Color32::from_rgb(15, 21, 27);
-    egui::TopBottomPanel::top("chart_heading")
-        .frame(
-            egui::Frame::NONE
-                .fill(canvas)
-                .inner_margin(egui::Margin::symmetric(20, 12)),
-        )
-        .show_separator_line(false)
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(if view.mode == Mode::Phase { "FFT phase" } else { "Price history" }).size(31.).strong().color(INK));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(egui::Button::new("Solo asset").selected(view.solo))
-                        .on_hover_text("Show only the selected layer")
-                        .clicked()
-                    {
-                        view.solo = !view.solo;
-                    }
-                    if ui.add(egui::Button::new("10Y").selected(view.timeline.span == view.timeline.total))
-                        .on_hover_text("Fit all available history from the last ten years").clicked() {
-                        view.timeline.fit_history();
-                    }
-                    if ui.button("+").on_hover_text("Spread dates apart").clicked() {
-                        view.timeline.zoom(1.4);
-                    }
-                    if ui.button("−").on_hover_text("Show more dates").clicked() {
-                        view.timeline.zoom(1. / 1.4);
-                    }
-                });
-            });
-            let metric = if view.mode == Mode::Phase {
-                let unit = if view.phase.benchmark.is_some() { "matched returns" } else { "returns" };
-                format!("Daily log returns   ·   {} {unit} per estimate", view.phase.required_returns())
-            } else {
-                "Daily closes".into()
-            };
-            ui.label(label(format!("{} – {}   /   {metric}",
-                initial_dates.0.format("%d %b %Y"), initial_dates.1.format("%d %b %Y"))));
-            ui.add_space(8.);
-            if view.mode == Mode::Phase {
-                let legend = match view.phase.benchmark {
-                    Some(i) => format!("Phase vs {} (°)   ·   Positive = asset leads   ·   Opacity = coherence", data.assets[i].symbol),
-                    None => "Cycle phase (°)   ·   0° = crest   ·   Opacity = relative amplitude".into(),
-                };
-                ui.label(label(legend)).on_hover_text(format!("Needs {} prior returns. Comparisons use shared quote dates. Market closing times may differ.", view.phase.required_returns()));
-            } else {
-                ui.label(label("Change from window opening close (%)"))
-                    .on_hover_text("Both fading edges follow nearby recorded closes. Beyond a series’ history, the fade holds its first or last close.");
-            }
-        });
-    egui::TopBottomPanel::bottom("navigation")
-        .frame(
-            egui::Frame::NONE
-                .fill(canvas)
-                .inner_margin(egui::Margin::symmetric(20, 8)),
-        )
-        .show_separator_line(false)
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "{} – {}",
-                        data.start.format("%b %Y"),
-                        data.end.format("%b %Y")
-                    ))
-                    .monospace()
-                    .size(12.)
-                    .color(INK),
-                );
-                if ui.available_width() > 465. {
-                    ui.label(label("Scroll through time   ·   Drag to orbit"));
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("Latest").clicked() {
-                        let end = view.timeline.total;
-                        view.timeline.go_to(end);
-                        view.timeline.inspect(end as i64 - 1);
-                    }
-                    if ui.small_button("Reset view").clicked() {
-                        view.reset_camera();
-                        view.timeline.reset_spacing();
-                    }
-                });
-            });
-            ui.add_space(3.);
-            time_rail(ui, &data, &mut view);
-        });
+    if panels.assets {
+        if compact {
+            controls::asset_strip(ctx, &data, &mut view);
+        } else {
+            assets_panel(ctx, &data, &chart, &phases, &mut view);
+        }
+    }
+    if panels.inspector && !compact {
+        inspection(ctx, &data, &chart, &phases, &mut view);
+    } else if compact && (view.show_readout || panels.inspector) {
+        controls::readout(ctx, &data, &chart, &phases, &mut view, panels.inspector);
+    }
+    if panels.events {
+        events.show(ctx, &data, &phases, &mut view);
+    }
+    if view.selected != selected {
+        scaled.clear();
+        scaled.extend((0..data.assets.len()).filter(|&i| view.visible(i)));
+    }
+    controls::heading(ctx, &data, &chart, &phases, &mut view);
+    controls::navigation(ctx, &data, &mut view, panels.overview);
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE)
         .show(ctx, |ui| {
             let plot = ui.available_rect_before_wrap();
-            let response = ui.interact(plot, ui.id().with("orbit"), egui::Sense::drag());
-            if response.dragged() {
-                let delta = response.drag_delta();
-                view.yaw = (view.yaw - delta.x * 0.007).clamp(-1.2, 1.2);
-                view.pitch = (view.pitch + delta.y * 0.006).clamp(0.08, 1.3);
+            if plot.width() < 80. || plot.height() < 50. {
+                return;
             }
-            if response.hovered() {
-                let (scroll, zoom) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta()));
-                let delta = if scroll.x.abs() > scroll.y.abs() {
-                    scroll.x
-                } else {
-                    scroll.y
-                };
-                view.timeline.pan(-f64::from(delta));
-                view.timeline.zoom(f64::from(zoom));
-            }
-            view.timeline
-                .resize(f64::from((plot.width() - 110.).max(40.) * 0.85));
-            let dates = view.timeline.dates(&data);
-            if dates != initial_dates {
+            let flat_rect = flat::bounds(plot);
+            let axis = if view.dimension == Dimension::Flat {
+                flat_rect.x_range()
+            } else {
+                let frame = PlotCamera::fit(plot, &view);
+                let z = chart.lanes[view.selected];
+                egui::Rangef::new(
+                    frame.point(Vec3::new(-WIDTH / 2., 0., z)).x,
+                    frame.point(Vec3::new(WIDTH / 2., 0., z)).x,
+                )
+            };
+            let blocked = view.sheet.is_some() || (panels.events && events.is_open());
+            interact(ui, plot, axis, &mut view, blocked);
+            let next = view.timeline.dates(&data);
+            if next != dates {
                 ctx.request_repaint();
             }
-            if view.mode == Mode::Price {
-                chart.update(&data, dates);
-            }
-            let frame = PlotCamera::fit(plot, &view);
-            let (transform, projection) = &mut *camera;
-            frame.apply(ctx.content_rect(), transform, projection);
             let painter = ui.painter_at(plot);
-            axes(&painter, &frame, &data, &chart, &view);
-            marker(
-                &painter,
-                &frame,
-                &data,
-                &chart,
-                &view,
-                &phases,
-                data.start + Days::new(view.timeline.inspected() as u64),
-            );
-            let empty = if view.mode == Mode::Phase {
-                let has_reading = |series: &[crate::phase::Point]| {
-                    let a = series.partition_point(|p| p.date < dates.0);
-                    let b = series.partition_point(|p| p.date <= dates.1);
-                    series[a..b].iter().any(|p| p.reading.is_some())
-                };
-                let any = if view.solo {
-                    has_reading(&phases.series[view.selected])
-                } else {
-                    phases.series.iter().any(|s| has_reading(s))
-                };
-                (!any).then(|| {
-                    let returns = if view.phase.benchmark.is_some() {
-                        "matched returns"
-                    } else {
-                        "returns"
-                    };
-                    format!(
-                        "No phase estimate in this window · {} {returns} needed",
-                        view.phase.required_returns()
-                    )
-                })
+            if view.mode == Mode::Price {
+                chart.update(&data, next, &scaled);
+            }
+            if view.dimension == Dimension::Flat {
+                flat.paint(&painter, flat_rect, &data, &chart, &phases, &view);
             } else {
-                (view.solo && chart.windows[view.selected].is_none()).then(|| {
-                    format!(
-                        "No {} closes in this window",
-                        data.assets[view.selected].symbol
-                    )
-                })
-            };
-            if let Some(message) = empty {
-                painter.text(
-                    plot.center(),
-                    Align2::CENTER_CENTER,
-                    message,
-                    FontId::proportional(16.),
-                    INK,
+                let frame = PlotCamera::fit(plot, &view);
+                let (transform, projection) = &mut *camera;
+                frame.apply(ctx.content_rect(), transform, projection);
+                axes(&painter, &frame, &data, &chart, &view);
+                marker(
+                    &painter,
+                    &frame,
+                    &data,
+                    &chart,
+                    &view,
+                    &phases,
+                    data.start + Days::new(view.timeline.inspected() as u64),
                 );
+                let any = scaled.iter().any(|&i| match view.mode {
+                    Mode::Price => chart.windows[i].is_some(),
+                    Mode::Phase => {
+                        let s = &phases.series[i];
+                        s[s.partition_point(|p| p.date < next.0)
+                            ..s.partition_point(|p| p.date <= next.1)]
+                            .iter()
+                            .any(|p| p.reading.is_some())
+                    }
+                });
+                if !any {
+                    let message = if view.mode == Mode::Phase {
+                        format!(
+                            "No estimate · {} returns needed",
+                            view.phase.required_returns()
+                        )
+                    } else {
+                        "No closes in this range".into()
+                    };
+                    painter.text(
+                        plot.center(),
+                        Align2::CENTER_CENTER,
+                        message,
+                        FontId::proportional(14.),
+                        INK,
+                    );
+                }
             }
         });
     Ok(())

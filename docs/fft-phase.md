@@ -1,6 +1,6 @@
 # Reading the FFT phase graph
 
-Choose **FFT phase**, select an asset and turn on **Solo asset** to follow one ribbon. Leave **Benchmark** at **None** to follow the asset’s own cycle. Select a benchmark to see how the timing of two assets compares. Both modes keep the same calendar window as **Price**.
+Choose **FFT phase** and select an asset. On phones and in 2D the selected asset is shown on its own until you add a comparison. In desktop 3D, **Solo asset** isolates one ribbon. Open **Settings** to choose the period, window and benchmark. Leave **Benchmark** at **None** to follow the asset’s own cycle. Select a benchmark to see how the timing of two assets compares. Both modes keep the same calendar window as **Price**.
 
 ## What one point means
 

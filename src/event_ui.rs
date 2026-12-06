@@ -73,12 +73,16 @@ pub struct EventPanel {
     applied: Option<Filter>,
     results: Vec<usize>,
     group: Option<(NaiveDate, NaiveDate)>,
-    strip_layout: Option<(f64, f64, f32, [bool; 8])>,
+    strip_layout: Option<(f64, f64, f32, [bool; 8], bool)>,
     clusters: Vec<Cluster>,
     selected_id: Option<String>,
 }
 
 impl EventPanel {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
     pub fn new(root: PathBuf) -> Self {
         Self {
             archive: Archive::new(root),
@@ -106,6 +110,7 @@ impl EventPanel {
         view: &mut View,
     ) {
         self.archive.poll();
+        let touch = view.compact || ctx.input(|i| i.has_touch_screen());
         let asset = &data.assets[view.selected];
         let inspected = data.start + Days::new(view.timeline.inspected() as u64);
         let (left, right) = view.timeline.dates(data);
@@ -192,7 +197,7 @@ impl EventPanel {
                     },
                 );
                 let (rect, response) = ui.allocate_exact_size(
-                    vec2(ui.available_width().max(16.), 22.),
+                    vec2(ui.available_width().max(16.), if touch { 44. } else { 22. }),
                     egui::Sense::click(),
                 );
                 let painter = ui.painter_at(rect);
@@ -210,6 +215,7 @@ impl EventPanel {
                     view.timeline.span,
                     rect.width(),
                     self.marks,
+                    touch,
                 );
                 if self.strip_layout != Some(layout) {
                     self.clusters.clear();
@@ -221,7 +227,8 @@ impl EventPanel {
                             continue;
                         }
                         if let Some(c) = self.clusters.last_mut()
-                            && x(e.date) - x(self.rows[c.first].date) < 14.
+                            && x(e.date) - x(self.rows[c.first].date)
+                                < if touch { 44. } else { 14. }
                         {
                             c.last = i;
                             c.count += 1;
@@ -255,8 +262,10 @@ impl EventPanel {
                             color(e.kind),
                         );
                     }
-                    if let Some(p) = response.hover_pos()
-                        && (p.x - px).abs() < 7.
+                    if let Some(p) = response
+                        .interact_pointer_pos()
+                        .or_else(|| response.hover_pos())
+                        && (p.x - px).abs() <= if touch { 22. } else { 7. }
                     {
                         response.clone().on_hover_text(format!(
                             "{} · {}{}",
@@ -279,7 +288,7 @@ impl EventPanel {
                     }
                 }
                 if let Some(date) = picked {
-                    view.timeline.reveal((date - data.start).num_days());
+                    view.reveal((date - data.start).num_days());
                 }
             });
         });
@@ -289,163 +298,191 @@ impl EventPanel {
     }
 
     fn select_row(&mut self, data: &Portfolio, view: &mut View, day: NaiveDate, id: String) {
-        view.timeline.reveal((day - data.start).num_days());
+        view.reveal((day - data.start).num_days());
         self.selected_id = Some(id);
     }
 
     fn window(&mut self, ctx: &egui::Context, data: &Portfolio, view: &mut View) {
         let mut open = true;
-        egui::Window::new("Dates of interest")
+        let mut window = egui::Window::new("Dates of interest")
             .open(&mut open)
-            .default_width(560.)
-            .min_width(360.)
-            .show(ctx, |ui| {
-                let selected = view.selected;
-                ui.horizontal_wrapped(|ui| {
-                    egui::ComboBox::from_id_salt("event-symbol")
-                        .selected_text(&data.assets[selected].symbol)
-                        .show_ui(ui, |ui| {
-                            for (i, a) in data.assets.iter().enumerate() {
-                                ui.selectable_value(&mut view.selected, i, &a.symbol);
+            .default_width((ctx.content_rect().width() - 24.).clamp(100., 560.))
+            .min_width((ctx.content_rect().width() - 24.).clamp(100., 360.))
+            .max_width((ctx.content_rect().width() - 16.).max(100.))
+            .max_height((ctx.content_rect().height() - 70.).max(100.))
+            .vscroll(true);
+        if view.compact {
+            let screen = ctx.content_rect();
+            window = window
+                .fixed_pos(screen.min + vec2(4., 4.))
+                .collapsible(false)
+                .resizable(false)
+                .fixed_size(vec2(
+                    (screen.width() - 24.).max(100.),
+                    (screen.height() - 80.).max(100.),
+                ));
+        }
+        let mut done = false;
+        let touch = view.compact || ctx.input(|i| i.has_touch_screen());
+        let input_height = if touch { 44. } else { 0. };
+        window.show(ctx, |ui| {
+            if view.compact && ui.button("Back to chart").clicked() {
+                done = true;
+            }
+            let selected = view.selected;
+            ui.horizontal_wrapped(|ui| {
+                egui::ComboBox::from_id_salt("event-symbol")
+                    .selected_text(&data.assets[selected].symbol)
+                    .show_ui(ui, |ui| {
+                        for (i, a) in data.assets.iter().enumerate() {
+                            if ui.selectable_label(view.selected == i, &a.symbol).clicked() {
+                                view.choose(i);
                             }
-                        });
-                    egui::ComboBox::from_id_salt("event-type")
-                        .selected_text(self.filter.kind.map_or("All types", Kind::label))
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.filter.kind, None, "All types");
-                            for k in TYPES {
-                                ui.selectable_value(&mut self.filter.kind, Some(k), k.label());
-                            }
-                        });
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.filter.text)
-                            .hint_text("Search title, source or detail")
-                            .desired_width(205.),
-                    );
-                });
-                if view.selected != selected {
-                    ctx.request_repaint();
-                    return;
-                }
-                ui.horizontal_wrapped(|ui| {
-                    egui::ComboBox::from_id_salt("event-source")
-                        .selected_text(self.filter.source.as_deref().unwrap_or("All sources"))
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.filter.source, None, "All sources");
-                            for source in [
-                                "Calculated",
-                                "Civil calendar",
-                                "NYSE",
-                                "Perú",
-                                "SEC EDGAR",
-                                "Benzinga via Massive",
-                            ] {
-                                ui.selectable_value(
-                                    &mut self.filter.source,
-                                    Some(source.into()),
-                                    source,
-                                );
-                            }
-                        });
-                    ui.label("From");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.filter.from)
-                            .hint_text("YYYY-MM-DD")
-                            .desired_width(86.),
-                    );
-                    ui.label("Through");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.filter.through)
-                            .hint_text("YYYY-MM-DD")
-                            .desired_width(86.),
-                    );
-                    if self.group.is_some() && ui.small_button("Show all dates").clicked() {
-                        self.group = None;
-                        self.applied = None;
-                    }
-                });
-                let range = self.filter.dates(data);
-                if range.is_none() {
-                    ui.colored_label(
-                        Color32::LIGHT_RED,
-                        "Enter a valid date range in YYYY-MM-DD format.",
-                    );
-                }
-                if self.applied.as_ref() != Some(&self.filter) {
-                    let needle = self.filter.text.trim().to_lowercase();
-                    self.results = self
-                        .rows
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, e)| {
-                            range.is_some_and(|(a, b)| a <= e.date && e.date <= b)
-                                && self.group.is_none_or(|(a, b)| {
-                                    a <= e.date
-                                        && e.date <= b
-                                        && self.marks
-                                            [TYPES.iter().position(|k| *k == e.kind).unwrap()]
-                                })
-                                && self.filter.kind.is_none_or(|k| e.kind == k)
-                                && self.filter.source.as_ref().is_none_or(|s| s == &e.source)
-                                && (needle.is_empty()
-                                    || [&e.title, &e.detail, &e.source, &e.id]
-                                        .iter()
-                                        .any(|t| t.to_lowercase().contains(&needle)))
-                        })
-                        .map(|(i, _)| i)
-                        .collect();
-                    self.applied = Some(self.filter.clone());
-                }
-                let inspected = data.start + Days::new(view.timeline.inspected() as u64);
-                let current = self.selected_id.as_ref().and_then(|id| {
-                    self.results
-                        .iter()
-                        .position(|i| self.rows[*i].date == inspected && &self.rows[*i].id == id)
-                });
-                let mut pick = None;
-                ui.horizontal(|ui| {
-                    ui.label(format!(
-                        "{} {}",
-                        self.results.len(),
-                        if self.results.len() == 1 {
-                            "event"
-                        } else {
-                            "events"
                         }
-                    ));
-                    let before = current
-                        .unwrap_or_else(|| {
-                            self.results
-                                .partition_point(|i| self.rows[*i].date < inspected)
-                        })
-                        .checked_sub(1);
-                    let after = current.map_or_else(
-                        || {
-                            self.results
-                                .partition_point(|i| self.rows[*i].date <= inspected)
-                        },
-                        |i| i + 1,
-                    );
-                    if ui
-                        .add_enabled(before.is_some(), egui::Button::new("Previous"))
-                        .clicked()
-                    {
-                        pick = before;
+                    });
+                egui::ComboBox::from_id_salt("event-type")
+                    .selected_text(self.filter.kind.map_or("All types", Kind::label))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.filter.kind, None, "All types");
+                        for k in TYPES {
+                            ui.selectable_value(&mut self.filter.kind, Some(k), k.label());
+                        }
+                    });
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.filter.text)
+                        .hint_text("Search title, source or detail")
+                        .desired_width(205.)
+                        .min_size(vec2(0., input_height)),
+                );
+            });
+            if view.selected != selected {
+                ctx.request_repaint();
+                return;
+            }
+            ui.horizontal_wrapped(|ui| {
+                egui::ComboBox::from_id_salt("event-source")
+                    .selected_text(self.filter.source.as_deref().unwrap_or("All sources"))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.filter.source, None, "All sources");
+                        for source in [
+                            "Calculated",
+                            "Civil calendar",
+                            "NYSE",
+                            "Perú",
+                            "SEC EDGAR",
+                            "Benzinga via Massive",
+                        ] {
+                            ui.selectable_value(
+                                &mut self.filter.source,
+                                Some(source.into()),
+                                source,
+                            );
+                        }
+                    });
+                ui.label("From");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.filter.from)
+                        .hint_text("YYYY-MM-DD")
+                        .desired_width(86.)
+                        .min_size(vec2(0., input_height)),
+                );
+                ui.label("Through");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.filter.through)
+                        .hint_text("YYYY-MM-DD")
+                        .desired_width(86.)
+                        .min_size(vec2(0., input_height)),
+                );
+                if self.group.is_some() && ui.small_button("Show all dates").clicked() {
+                    self.group = None;
+                    self.applied = None;
+                }
+            });
+            let range = self.filter.dates(data);
+            if range.is_none() {
+                ui.colored_label(
+                    Color32::LIGHT_RED,
+                    "Enter a valid date range in YYYY-MM-DD format.",
+                );
+            }
+            if self.applied.as_ref() != Some(&self.filter) {
+                let needle = self.filter.text.trim().to_lowercase();
+                self.results = self
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| {
+                        range.is_some_and(|(a, b)| a <= e.date && e.date <= b)
+                            && self.group.is_none_or(|(a, b)| {
+                                a <= e.date
+                                    && e.date <= b
+                                    && self.marks[TYPES.iter().position(|k| *k == e.kind).unwrap()]
+                            })
+                            && self.filter.kind.is_none_or(|k| e.kind == k)
+                            && self.filter.source.as_ref().is_none_or(|s| s == &e.source)
+                            && (needle.is_empty()
+                                || [&e.title, &e.detail, &e.source, &e.id]
+                                    .iter()
+                                    .any(|t| t.to_lowercase().contains(&needle)))
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                self.applied = Some(self.filter.clone());
+            }
+            let inspected = data.start + Days::new(view.timeline.inspected() as u64);
+            let current = self.selected_id.as_ref().and_then(|id| {
+                self.results
+                    .iter()
+                    .position(|i| self.rows[*i].date == inspected && &self.rows[*i].id == id)
+            });
+            let mut pick = None;
+            ui.horizontal(|ui| {
+                ui.label(format!(
+                    "{} {}",
+                    self.results.len(),
+                    if self.results.len() == 1 {
+                        "event"
+                    } else {
+                        "events"
                     }
-                    if ui
-                        .add_enabled(after < self.results.len(), egui::Button::new("Next"))
-                        .clicked()
-                    {
-                        pick = Some(after);
-                    }
-                    if self.archive.pending() {
-                        ui.spinner();
-                    }
-                });
-                egui::ScrollArea::vertical()
-                    .id_salt("event-results")
-                    .max_height(150.)
-                    .show_rows(ui, 20., self.results.len(), |ui, range| {
+                ));
+                let before = current
+                    .unwrap_or_else(|| {
+                        self.results
+                            .partition_point(|i| self.rows[*i].date < inspected)
+                    })
+                    .checked_sub(1);
+                let after = current.map_or_else(
+                    || {
+                        self.results
+                            .partition_point(|i| self.rows[*i].date <= inspected)
+                    },
+                    |i| i + 1,
+                );
+                if ui
+                    .add_enabled(before.is_some(), egui::Button::new("Previous"))
+                    .clicked()
+                {
+                    pick = before;
+                }
+                if ui
+                    .add_enabled(after < self.results.len(), egui::Button::new("Next"))
+                    .clicked()
+                {
+                    pick = Some(after);
+                }
+                if self.archive.pending() {
+                    ui.spinner();
+                }
+            });
+            egui::ScrollArea::vertical()
+                .id_salt("event-results")
+                .max_height(150.)
+                .show_rows(
+                    ui,
+                    if touch { 44. } else { 24. },
+                    self.results.len(),
+                    |ui, range| {
                         for n in range {
                             let e = &self.rows[self.results[n]];
                             let row = ui.horizontal(|ui| {
@@ -473,35 +510,36 @@ impl EventPanel {
                                 pick = Some(n);
                             }
                         }
-                    });
-                if let Some(n) = pick {
-                    let e = &self.rows[self.results[n]];
-                    self.select_row(data, view, e.date, e.id.clone());
-                }
-                ui.separator();
-                let day = data.start + Days::new(view.timeline.inspected() as u64);
-                let asset = &data.assets[selected];
-                let quote = asset.as_of(day);
-                ui.label(RichText::new(format!("{}   {}", asset.symbol, day)).strong());
-                if let Some(q) = quote {
-                    ui.small(format!(
-                        "Last recorded close {:.4} {} on {}",
-                        q.close, asset.currency, q.date
-                    ));
-                }
-                if let Some(e) = self
-                    .rows
-                    .iter()
-                    .find(|e| e.date == day && self.selected_id.as_ref() == Some(&e.id))
-                {
-                    ui.label(RichText::new(&e.title).color(color(e.kind)));
-                    ui.label(&e.detail);
-                    source_link(ui, e);
-                }
-                ui.separator();
-                self.context(ui, &asset.symbol, day);
-            });
-        self.open = open;
+                    },
+                );
+            if let Some(n) = pick {
+                let e = &self.rows[self.results[n]];
+                self.select_row(data, view, e.date, e.id.clone());
+            }
+            ui.separator();
+            let day = data.start + Days::new(view.timeline.inspected() as u64);
+            let asset = &data.assets[selected];
+            let quote = asset.as_of(day);
+            ui.label(RichText::new(format!("{}   {}", asset.symbol, day)).strong());
+            if let Some(q) = quote {
+                ui.small(format!(
+                    "Last recorded close {:.4} {} on {}",
+                    q.close, asset.currency, q.date
+                ));
+            }
+            if let Some(e) = self
+                .rows
+                .iter()
+                .find(|e| e.date == day && self.selected_id.as_ref() == Some(&e.id))
+            {
+                ui.label(RichText::new(&e.title).color(color(e.kind)));
+                ui.label(&e.detail);
+                source_link(ui, e);
+            }
+            ui.separator();
+            self.context(ui, &asset.symbol, day);
+        });
+        self.open = open && !done;
     }
     fn nearby(&self, day: NaiveDate) -> &[Event] {
         &self.rows[self.rows.partition_point(|e| e.date < day - Days::new(3))

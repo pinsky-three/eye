@@ -24,7 +24,7 @@ bevy = { version = "0.18.1", default-features = false, features = ["web"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Event", "Response", "Window"] }
+web-sys = { version = "0.3", features = ["Document", "Element", "Event", "Response", "Window"] }
 
 [profile.dev]
 debug = 0

@@ -8,6 +8,8 @@
 !server/src/*.rs
 !src/
 !src/*.rs
+!src/ui/
+!src/ui/*.rs
 !src/*.wgsl
 !assets/
 !assets/fonts/

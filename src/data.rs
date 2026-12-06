@@ -212,7 +212,7 @@ mod tests {
         let dir = fixture();
         let data = Portfolio::load(dir.path()).unwrap();
         let mut chart = crate::scene::Chart::new(&data);
-        chart.update(&data, (data.start, data.start));
+        chart.update(&data, (data.start, data.start), &[]);
         assert!(chart.windows[1].is_none());
         assert!(
             chart.tick < 1.,
@@ -221,11 +221,11 @@ mod tests {
         let new_asset = &data.assets[1];
         let first = new_asset.quotes[0];
         let last = new_asset.quotes[1];
-        chart.update(&data, (first.date.pred_opt().unwrap(), last.date));
+        chart.update(&data, (first.date.pred_opt().unwrap(), last.date), &[]);
         let w = chart.windows[1].unwrap();
         assert_eq!(w.base.date, first.date);
         assert!((w.change(w.last.close) - 5.).abs() < 1e-9);
-        chart.update(&data, (last.date, last.date));
+        chart.update(&data, (last.date, last.date), &[]);
         assert_eq!(chart.windows[1].unwrap().base.close, last.close);
     }
 
@@ -239,7 +239,7 @@ mod tests {
         .unwrap();
         let data = Portfolio::load(dir.path()).unwrap();
         let mut chart = crate::scene::Chart::new(&data);
-        chart.update(&data, (data.start, data.end));
+        chart.update(&data, (data.start, data.end), &[]);
         assert_eq!(chart.low, -100.);
         assert!(chart.low + 4. * chart.tick >= 16400.);
     }
