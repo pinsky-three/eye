@@ -1,5 +1,5 @@
 use crate::data::{Asset, Portfolio};
-use crate::phase::{PERIODS, Phases, Settings};
+use crate::phase::{PERIODS, Phases, Settings, WINDOW_CYCLES};
 use crate::scene::{Chart, DEPTH, FADE_WIDTH, HEIGHT, WIDTH, phase_y};
 use crate::timeline::Timeline;
 use bevy::prelude::*;
@@ -148,9 +148,9 @@ fn header(ctx: &egui::Context, data: &Portfolio, view: &mut View) {
                 ui.selectable_value(&mut view.mode, Mode::Phase, "FFT phase");
                 if view.mode == Mode::Phase {
                     ui.separator();
-                    ui.label(label("Cycle"));
+                    ui.label(label("Period"));
                     egui::ComboBox::from_id_salt("period")
-                        .width(86.)
+                        .width(108.)
                         .selected_text(format!("{} sessions", view.phase.period))
                         .show_ui(ui, |ui| {
                             for period in PERIODS {
@@ -161,6 +161,21 @@ fn header(ctx: &egui::Context, data: &Portfolio, view: &mut View) {
                                 );
                             }
                         });
+                    ui.label(label("Window"));
+                    egui::ComboBox::from_id_salt("window_cycles")
+                        .width(76.)
+                        .selected_text(format!("{} cycles", view.phase.cycles))
+                        .show_ui(ui, |ui| {
+                            for cycles in WINDOW_CYCLES {
+                                ui.selectable_value(
+                                    &mut view.phase.cycles,
+                                    cycles,
+                                    format!("{cycles} cycles"),
+                                );
+                            }
+                        })
+                        .response
+                        .on_hover_text("Number of whole cycles in each trailing FFT window");
                     ui.label(label("Benchmark"));
                     egui::ComboBox::from_id_salt("benchmark")
                         .width(80.)
@@ -747,7 +762,12 @@ pub fn draw(
                     }
                 });
             });
-            let metric = if view.mode == Mode::Phase { "Daily log returns" } else { "Daily closes" };
+            let metric = if view.mode == Mode::Phase {
+                let unit = if view.phase.benchmark.is_some() { "matched returns" } else { "returns" };
+                format!("Daily log returns   ·   {} {unit} per estimate", view.phase.required_returns())
+            } else {
+                "Daily closes".into()
+            };
             ui.label(label(format!("{} – {}   /   {metric}",
                 initial_dates.0.format("%d %b %Y"), initial_dates.1.format("%d %b %Y"))));
             ui.add_space(8.);
@@ -854,8 +874,13 @@ pub fn draw(
                     phases.series.iter().any(|s| has_reading(s))
                 };
                 (!any).then(|| {
+                    let returns = if view.phase.benchmark.is_some() {
+                        "matched returns"
+                    } else {
+                        "returns"
+                    };
                     format!(
-                        "No phase estimate in this window · {} returns needed",
+                        "No phase estimate in this window · {} {returns} needed",
                         view.phase.required_returns()
                     )
                 })

@@ -49,18 +49,55 @@ In this example 0° marks a crest in the **return component**. A complete tooth 
 
 A session is a date with an observed closing price. For a stock, Friday and the following Monday are usually consecutive sessions. Bitcoin counts weekend closes. In benchmark mode, Eye first matches the two series by closing date, then computes both returns between successive shared dates. Friday-to-Monday returns therefore cover the same dates in both series. The CSVs contain dates only, so differences in market closing times can affect the apparent lead.
 
-| Cycle length in sessions | Returns per standalone estimate | Matched returns per benchmark estimate |
+The table uses the default **Window** of 3 cycles. For other settings, multiply the **Period** by the number of cycles for the standalone history, then multiply by four for a benchmark comparison.
+
+| Period in sessions | Returns per standalone estimate | Matched returns per benchmark estimate |
 | ---: | ---: | ---: |
 | 3 | 9 | 36 |
 | 8 | 24 | 96 |
 | 16 (default) | 48 | 192 |
 | 32 | 96 | 384 |
+| 64 | 192 | 768 |
+| 128 | 384 | 1,536 |
+| 256 | 768 | 3,072 |
+| 512 | 1,536 | 6,144 |
+| 1,024 | 3,072 | 12,288 |
 
 Each estimate needs one more close than the number of returns. A gap of more than seven calendar days restarts the window. Blank values can indicate insufficient history, a flat signal or an undefined angle. The 3-session setting can show standalone estimates for ANT’s short bundled history. **Observation** gives the sample date used by the inspector. The timeline controls which dates you see. Changing the cycle length changes the calculation.
 
+In the bundled ten-year snapshot, BTC-USD has 3,651 daily returns, the longest equity histories have 2,513 and PEN=X has 2,601. A 1,024-session period needs 3,072 returns with a 3-cycle window, so only Bitcoin qualifies. Switching to 2 cycles reduces that requirement to 2,048 returns.
+
+## Choosing how many cycles to use
+
+Hold **Period** and **Inspect date** fixed, then change **Window**. Fewer cycles give recent changes more influence. More cycles help distinguish nearby frequencies and bring older observations into the estimate. Compare both the angle and the amplitude. For BTC-USD on 25 September 2023 with **Period** set to 512 sessions and **Benchmark** set to **None**, the bundled snapshot gives these readings.
+
+| Window | Daily returns | Phase | Amplitude |
+| ---: | ---: | ---: | ---: |
+| 2 cycles | 1,024 | +165.6° | 0.357% |
+| 3 cycles | 1,536 | +38.3° | 0.092% |
+| 4 cycles | 2,048 | +34.4° | 0.244% |
+
+The 3- and 4-cycle angles agree within 4° on that date. Shortening the window to 2 cycles moves the fitted wave close to its trough. This comparison measures sensitivity to history length. [Bitcoin closes](../data/prices/BTC-USD.csv)
+
+FieldTrip’s time-frequency analysis tutorial uses a fixed number of cycles per frequency and demonstrates seven cycles with a sliding Hann window. AmiBroker’s trading-platform example lets analysts vary the FFT length in price bars and extract phase at a chosen frequency bin. In financial-cycle research, an ECB study addresses the same time-versus-frequency tradeoff with a Morlet wavelet, a different estimator. Eye’s range of 2–8 cycles is an exploration setting. [FieldTrip tutorial](https://www.fieldtriptoolbox.org/tutorial/sensor/timefrequencyanalysis/) · [AmiBroker FFT reference](https://www.amibroker.com/guide/afl/fft.html) · [ECB Occasional Paper 205, p. 60](https://www.ecb.europa.eu/pub/pdf/scpops/ecb.op205.en.pdf#page=61)
+
+## Reading crossings and reversals in Bitcoin
+
+Select **BTC-USD**, **Solo asset**, **Benchmark → None** and a **Window** of 3 cycles. With a **Period** of 512 sessions, the rising ribbon crosses 0° five times in the bundled snapshot. Each dot below marks the first daily close with a positive angle after a negative one. The vertical breaks at ±180° are where the angle wraps around at the trough.
+
+![Bitcoin’s 512-session phase crosses zero on 11 March 2022, 17 August 2023, 5 July 2024, 17 September 2025 and 8 September 2026.](btc-512-zero-crossings.png)
+
+On 17 August 2023, the phase went from −0.73° to +0.16° while the BTC closing price fell 7.10%. Zero degrees marks the crest of the fitted return component. The intervals between crossings were 524, 323, 439 and 356 days. Their spacing changes because Eye refits the component every day using the latest 1,536 returns.
+
+Switch **Period** to **256 sessions** and inspect **25 Sep 2023**. Between 9 September and 13 October the phase moved backward, from +69.7° to −4.2°. The amplitude fell to 0.011% around the selected date. Contributions from different parts of the 768-return window nearly canceled, so a small change in their sum could move the angle substantially.
+
+![The 256-session phase bends backward as amplitude falls. Setting September and October returns to zero leaves the phase curves nearly overlapping.](btc-256-phase-reversal.png)
+
+The dashed line shows a sensitivity check using the same dates and weights with September and October returns set to zero. On 25 September that changed the angle from +36.54° to +36.61°. The bend persisted, supporting an explanation in terms of the older observations in the window. Attributing it to a specific market event would require independent evidence. [Bundled BTC closes](../data/prices/BTC-USD.csv)
+
 ## Comparing VOO with the dollar in Peru
 
-Choose **VOO** as the asset, **PEN=X** as **Benchmark**, and **Latest**. On December 4, 2026 the bundled snapshot gives the following readings.
+Choose **VOO** as the asset, **PEN=X** as **Benchmark**, a **Window** of 3 cycles, and **Latest**. On December 4, 2026 the bundled snapshot gives the following readings.
 
 | Cycle | VOO phase relative to PEN=X | Coherence | Equivalent offset within the cycle |
 | ---: | ---: | ---: | ---: |
@@ -73,7 +110,7 @@ To convert degrees to sessions, multiply the angle by the cycle length and divid
 
 ## How Eye calculates the estimates
 
-For a chosen period of $T$ sessions, Eye takes the latest $N=3T$ close-to-close log returns through the observation date. It removes their arithmetic mean and applies a periodic Hann window. The forward FFT bin at index 3 represents exactly three cycles in that window. Eye then rotates the coefficient from the first sample to the last, so revisiting a date gives the same estimate at any zoom.
+For a chosen period of $T$ sessions and a window of $K$ cycles, Eye takes the latest $N=KT$ close-to-close log returns through the observation date. It removes their arithmetic mean and applies a periodic Hann window. The forward FFT bin at index $K$ represents exactly $K$ cycles in that window, so its frequency stays at $K/N=1/T$ as the history length changes. Eye then rotates the coefficient from the first sample to the last, so revisiting a date gives the same estimate at any zoom.
 
 With returns $u_n=\ln(P_n/P_{n-1})$ in fractional units and sample indices $n=0,\ldots,N-1$ within the FFT window, the normalized complex coefficient is
 

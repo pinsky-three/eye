@@ -18,7 +18,7 @@ The first build downloads and compiles the dependencies, then opens the chart in
 
 ## Explore the chart
 
-- In **FFT phase**, leave **Benchmark** at **None** to explore each asset independently. Choose a cycle length of 3, 8, 16 or 32 observed sessions. Select a symbol under **Benchmark** to compare every layer with it. Switching views keeps the current date range.
+- In **FFT phase**, choose a **Period** of 3, 8, 16, 32, 64, 128, 256, 512 or 1,024 observed sessions. Set **Window** to 2–8 cycles to choose how much history to use. Leave **Benchmark** at **None** to explore each asset independently, or select a symbol to compare every layer with it. Changing these settings keeps the date range and inspection date.
 - Scroll the mouse wheel or swipe horizontally or vertically over the chart to travel through time. Scroll up for earlier dates. Drag the middle of the highlighted interval in the year rail to move faster, click the rail to jump, or choose **Latest** to return to the end.
 - Use **+**, **−**, or a trackpad pinch to change the spacing between days. Drag either end of the highlighted interval to resize it from one side. Choose **10Y** to fit the entire available snapshot. The full-history view stays fitted when you resize the window. Drag the chart to orbit. **Reset view** restores the initial viewing angle and day spacing.
 - Click an asset to identify its layer or choose **Solo asset** to isolate it. In **Price**, the baseline is the last close on or before the first visible day. A newly listed asset uses its first available close. Hover over an asset for its full-history price change and coverage dates.
@@ -28,13 +28,15 @@ Both views fade at the edges of the plotted interval. The price view briefly hol
 
 ## Reading FFT phase
 
-At the default 16-session period, Eye estimates the phase from the latest 48 observed daily log returns. A crest in the fitted return component is 0°. A trough is ±180°, where the ribbon wraps to the opposite edge. The inspector shows the component’s amplitude in log-return percent. Opacity scales with its amplitude relative to the window’s return variation.
+At the defaults of 16 sessions and 3 cycles, Eye estimates the phase from the latest 48 observed daily log returns. A crest in the fitted return component is 0°. A trough is ±180°, where the ribbon wraps to the opposite edge. The inspector shows the component’s amplitude in log-return percent. Opacity scales with its amplitude relative to the window’s return variation.
 
-In benchmark mode, Eye first matches closing dates and then calculates both returns over those same intervals. It averages the cross-spectrum across four non-overlapping windows. Positive phase means the asset’s component is ahead of the benchmark within that cycle. Coherence ranges from 0 to 1 and controls opacity. A 16-session comparison needs 192 matched returns. The daily CSVs record dates only, so different market closing times can affect the comparison.
+In benchmark mode, Eye first matches closing dates and then calculates both returns over those same intervals. It averages the cross-spectrum across four non-overlapping windows. Positive phase means the asset’s component is ahead of the benchmark within that cycle. Coherence ranges from 0 to 1 and controls opacity. A 16-session comparison with 3 cycles per window needs 192 matched returns. The daily CSVs record dates only, so different market closing times can affect the comparison.
 
 A cycle uses each asset’s observed sessions, including weekends for Bitcoin. Comparisons count shared sessions. A gap longer than seven calendar days restarts the calculation. Blank readings indicate insufficient observations or an undefined angle. Use the 3-session period for the shortest histories. The viewer caches the active analysis and its meshes so panning and zooming reuse the same dated estimates.
 
 Follow a dollar through an eight-session toy cycle, then reproduce the VOO and PEN=X benchmark readings from the bundled CSVs. The guide includes the price, daily return, phase and coherence equations. The interactive example opens locally in a browser. [FFT phase guide](docs/fft-phase.md) · [Interactive toy market](docs/reading-a-phase-cycle.html)
+
+To compare window lengths, select **BTC-USD**, turn on **Solo asset**, set **Period** to **512 sessions** and inspect **25 Sep 2023**. Switch **Window** between 2, 3 and 4 cycles to see how much the phase depends on the lookback. [Worked Bitcoin example](docs/fft-phase.md#choosing-how-many-cycles-to-use)
 
 ## Bundled snapshot
 
