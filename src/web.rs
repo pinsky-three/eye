@@ -35,7 +35,7 @@ pub async fn load_snapshot() -> Result<BrowserPortfolio, JsError> {
 #[wasm_bindgen]
 impl BrowserPortfolio {
     pub fn start(self) {
-        crate::run(self.0);
+        crate::run(self.0, "/data".into());
     }
 }
 

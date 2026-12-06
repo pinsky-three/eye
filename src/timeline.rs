@@ -116,6 +116,13 @@ impl Timeline {
         days.start() + ((days.end() - days.start()) as f64 * self.cursor).round() as i64
     }
 
+    pub fn reveal(&mut self, day: i64) {
+        if !self.days().contains(&day) {
+            self.go_to(day as f64 + 0.5 - self.span / 2.);
+        }
+        self.inspect(day);
+    }
+
     pub fn inspect(&mut self, day: i64) {
         let days = self.days();
         let length = days.end() - days.start();
@@ -197,6 +204,20 @@ mod tests {
         t.move_start(t.total + 100.);
         assert_eq!(t.right(), t.total);
         assert_eq!(t.span, t.minimum_span());
+    }
+
+    #[test]
+    fn event_navigation_preserves_zoom_and_visible_position() {
+        let mut t = Timeline::new(3651);
+        t.resize(900.);
+        let span = t.span;
+        t.reveal(28);
+        assert_eq!((t.inspected(), t.span), (28, span));
+        let left = t.left;
+        t.reveal(42);
+        assert_eq!((t.inspected(), t.left), (42, left));
+        t.reveal(3651);
+        assert_eq!((t.inspected(), t.span), (3651, span));
     }
 
     #[test]

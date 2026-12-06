@@ -7,7 +7,7 @@ use std::{f64::consts::TAU, sync::Arc};
 pub const PERIODS: [usize; 9] = [3, 8, 16, 32, 64, 128, 256, 512, 1024];
 pub const WINDOW_CYCLES: std::ops::RangeInclusive<usize> = 2..=8;
 const BLOCKS: usize = 4;
-const MAX_GAP_DAYS: i64 = 7;
+pub const MAX_GAP_DAYS: i64 = 7;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Settings {

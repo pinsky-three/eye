@@ -45,6 +45,7 @@ COPY --from=server /eye-server /app/eye-server
 COPY --from=browser /bundles /app/wasm
 COPY data/portfolio.csv /app/data/portfolio.csv
 COPY data/prices/*.csv /app/data/prices/
+COPY data/events/*.csv /app/data/events/
 COPY assets/fonts/Inter-LICENSE /app/licenses/Inter-LICENSE
 USER 65532:65532
 EXPOSE 8080

@@ -1,4 +1,7 @@
 mod data;
+mod event_archive;
+mod event_ui;
+mod events;
 mod phase;
 mod scene;
 mod timeline;
@@ -31,14 +34,14 @@ fn main() -> AppExit {
             return AppExit::error();
         }
     };
-    run(portfolio)
+    run(portfolio, dir)
 }
 
 // The page loads the snapshot before starting the browser event loop.
 #[cfg(target_arch = "wasm32")]
 fn main() {}
 
-fn run(portfolio: Portfolio) -> AppExit {
+fn run(portfolio: Portfolio, data_root: std::path::PathBuf) -> AppExit {
     let plugins = DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
             title: "Eye — Portfolio".into(),
@@ -64,6 +67,7 @@ fn run(portfolio: Portfolio) -> AppExit {
     #[cfg(target_arch = "wasm32")]
     app.add_systems(Last, web::notify_ready.run_if(run_once));
     app.insert_resource(ui::View::new(&portfolio))
+        .insert_resource(event_ui::EventPanel::new(data_root))
         .insert_resource(scene::Chart::new(&portfolio))
         .init_resource::<phase::Phases>()
         .insert_resource(portfolio)

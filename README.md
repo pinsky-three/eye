@@ -54,6 +54,10 @@ Open the [container viewer](http://127.0.0.1:8080/). The image includes the bund
 
 Both views fade at the edges of the plotted interval. The price view briefly holds the first or last close beyond an asset’s history. The phase view draws the fade only where phase estimates exist.
 
+## Dates of interest
+
+Click **Events** below the chart to find price moves, phase reversals or benchmark correlation changes for the selected asset. Use **Markers** to add routine crossings, disclosures or headlines to the timeline. **Nearby** shows calendar dates and publications within three days of the inspected date. The bundled event archive includes US and Peruvian calendars and eight SEC filing examples. [Rules, Bitcoin walkthrough and historical import commands](docs/events.md)
+
 ## Reading FFT phase
 
 At the defaults of 16 sessions and 3 cycles, Eye estimates the phase from the latest 48 observed daily log returns. A crest in the fitted return component is 0°. A trough is ±180°, where the ribbon wraps to the opposite edge. The inspector shows the component’s amplitude in log-return percent. Opacity scales with its amplitude relative to the window’s return variation.

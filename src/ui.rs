@@ -717,13 +717,14 @@ pub fn draw(
     data: Res<Portfolio>,
     mut chart: ResMut<Chart>,
     mut phases: ResMut<Phases>,
+    mut events: ResMut<crate::event_ui::EventPanel>,
     mut view: ResMut<View>,
     mut camera: Single<(&mut Transform, &mut Projection), With<Camera3d>>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     let initial_dates = view.timeline.dates(&data);
     header(ctx, &data, &mut view);
-    if view.mode == Mode::Phase && phases.settings != Some(view.phase) {
+    if phases.settings != Some(view.phase) {
         phases.calculate(&data, view.phase);
     }
     if view.mode == Mode::Price {
@@ -731,6 +732,7 @@ pub fn draw(
     }
     assets_panel(ctx, &data, &chart, &phases, &mut view);
     inspection(ctx, &data, &chart, &phases, &mut view);
+    events.show(ctx, &data, &phases, &mut view);
     let canvas = Color32::from_rgb(15, 21, 27);
     egui::TopBottomPanel::top("chart_heading")
         .frame(

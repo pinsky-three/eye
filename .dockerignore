@@ -22,3 +22,5 @@
 !data/portfolio.csv
 !data/prices/
 !data/prices/*.csv
+!data/events/
+!data/events/*.csv
