@@ -5,7 +5,7 @@ use crate::{
 };
 use chrono::NaiveDate;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub enum Kind {
     Price,
     Reversal,
@@ -36,7 +36,7 @@ impl Kind {
     }
 }
 
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct Event {
     pub date: NaiveDate,
     pub kind: Kind,

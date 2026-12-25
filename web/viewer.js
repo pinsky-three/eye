@@ -1,3 +1,4 @@
+import { mountDashboard } from "/ui/dashboard.js";
 const status = document.querySelector("#status");
 const url = new URL(location.href);
 let renderer;
@@ -39,7 +40,7 @@ window.addEventListener("eye-ready", () => {
     starting = false;
     clearTimeout(timer);
     status.hidden = true;
-    document.querySelector("#eye").focus();
+    document.querySelector("#workspace").inert = false;
 }, { once: true });
 
 async function boot() {
@@ -50,10 +51,18 @@ async function boot() {
     }
     const name = renderer === "webgpu" ? "WebGPU" : "WebGL2";
     status.textContent = `Loading ${name} viewer…`;
-    const viewer = await import(`/wasm/${renderer}/eye.js`);
-    await viewer.default();
+    let viewer;
+    try {
+        viewer = await import(`/wasm/${renderer}/eye.js`);
+        await viewer.default();
+    } catch (error) {
+        starting = true;
+        startupFailed(error);
+        return;
+    }
     status.textContent = "Loading portfolio prices…";
     const portfolio = await viewer.load_snapshot();
+    mountDashboard(viewer, JSON.parse(portfolio.catalog()));
     status.textContent = `Starting ${name}…`;
     starting = true;
     timer = setTimeout(() => startupFailed(new Error("Renderer startup timed out.")), 45000);

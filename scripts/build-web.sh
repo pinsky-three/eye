@@ -9,6 +9,11 @@ if [ "$("$bindgen" --version 2>/dev/null || true)" != "wasm-bindgen $version" ];
     exit 1
 fi
 
+if [ "${1:-}" != "--wasm-only" ]; then
+    npm --prefix web ci --no-audit --no-fund
+    npm --prefix web run build
+fi
+
 for renderer in webgpu webgl2; do
     cargo build --locked -p eye --bin eye --release --target wasm32-unknown-unknown \
         --target-dir target --features "$renderer"

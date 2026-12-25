@@ -1,6 +1,14 @@
 # syntax=docker/dockerfile:1
 ARG RUST_IMAGE=rust:1.100.0-bookworm
 
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS controls
+WORKDIR /src/web
+COPY web/package*.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+COPY assets/fonts/Inter-Regular.ttf /src/assets/fonts/Inter-Regular.ttf
+RUN npm run build
+
 # The browser artifacts are identical for every Linux server architecture.
 FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS browser
 WORKDIR /src
@@ -14,7 +22,7 @@ COPY server/ server/
 COPY assets/ assets/
 COPY src/ src/
 COPY scripts/build-web.sh scripts/build-web.sh
-RUN sh scripts/build-web.sh && mv target/eye-web /bundles && rm -rf target
+RUN sh scripts/build-web.sh --wasm-only && mv target/eye-web /bundles && rm -rf target
 
 FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS server
 ARG BUILDARCH TARGETARCH
@@ -34,7 +42,6 @@ ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc \
 COPY Cargo.toml Cargo.lock ./
 COPY src/main.rs src/main.rs
 COPY server/ server/
-COPY web/ web/
 RUN target="$(cat /rust-target)" && cargo build --locked --release -p eye-server --target "$target" && \
     mv "target/$target/release/eye-server" /eye-server && rm -rf /src/target
 
@@ -43,6 +50,7 @@ WORKDIR /app
 ENV PORT=8080 EYE_WASM_DIR=/app/wasm EYE_DATA_DIR=/app/data
 COPY --from=server /eye-server /app/eye-server
 COPY --from=browser /bundles /app/wasm
+COPY --from=controls /src/target/eye-web/ui /app/wasm/ui
 COPY data/portfolio.csv /app/data/portfolio.csv
 COPY data/prices/*.csv /app/data/prices/
 COPY data/events/*.csv /app/data/events/

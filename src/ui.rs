@@ -1,3 +1,5 @@
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod browser;
 mod controls;
 mod flat;
 
@@ -40,6 +42,7 @@ pub enum Dimension {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sheet {
     Assets,
+    Benchmark,
     Settings,
 }
 
@@ -68,6 +71,7 @@ pub struct View {
     pub mode: Mode,
     pub phase: Settings,
     pub solo: bool,
+    all_layers: bool,
     pub dimension: Dimension,
     pub compact: bool,
     comparisons: Vec<usize>,
@@ -77,6 +81,9 @@ pub struct View {
     touch_orbit: bool,
     pinching: bool,
     show_readout: bool,
+    browser_events: bool,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) browse_archive: bool,
     pub timeline: Timeline,
     rail_grab: Option<RailDrag>,
     yaw: f32,
@@ -86,7 +93,7 @@ pub struct View {
 impl View {
     pub fn new(data: &Portfolio, size: (u32, u32)) -> Self {
         let mut view = Self {
-            mode: Mode::Phase,
+            mode: Mode::Price,
             phase: Settings::default(),
             selected: data
                 .assets
@@ -95,24 +102,38 @@ impl View {
                 .unwrap_or(0),
             timeline: Timeline::new(data.days()),
             rail_grab: None,
-            dimension: Dimension::Layers,
+            dimension: Dimension::Flat,
             compact: false,
             comparisons: vec![],
-            panels: [Panels::new(true), Panels::new(false)],
+            panels: [
+                Panels {
+                    assets: true,
+                    overview: true,
+                    ..Panels::new(false)
+                },
+                Panels::new(false),
+            ],
             focus: false,
             sheet: None,
             touch_orbit: false,
             pinching: false,
             show_readout: false,
+            browser_events: false,
+            #[cfg(target_arch = "wasm32")]
+            browse_archive: false,
             solo: false,
+            all_layers: false,
             yaw: 0.,
             pitch: 0.,
         };
         view.compact = Self::compact_size(size.0 as f32, size.1 as f32);
-        if view.compact {
-            view.dimension = Dimension::Flat;
-            view.mode = Mode::Price;
-            view.timeline.latest_days(90.);
+        view.timeline.latest_days(90.);
+        // Give the bundled portfolio an immediately comparable pair. Other snapshots
+        // start with their selected asset unless they contain the same pair.
+        if data.assets[view.selected].symbol == "VOO"
+            && let Some(peer) = data.assets.iter().position(|asset| asset.symbol == "NVDA")
+        {
+            view.comparisons.push(peer);
         }
         view.reset_camera();
         view
@@ -123,21 +144,40 @@ impl View {
     }
 
     pub fn visible(&self, i: usize) -> bool {
-        if self.compact || self.dimension == Dimension::Flat {
-            self.selected == i || self.comparisons.contains(&i)
-        } else {
-            !self.solo || self.selected == i
+        if self.dimension == Dimension::Layers {
+            if self.solo {
+                return self.selected == i;
+            }
+            if self.all_layers {
+                return true;
+            }
         }
+        self.selected == i || self.comparisons.contains(&i)
     }
 
     pub fn choose(&mut self, selected: usize) {
+        if let Some(peer) = self.comparisons.iter_mut().find(|i| **i == selected) {
+            *peer = self.selected;
+        }
         self.selected = selected;
-        self.comparisons.retain(|i| *i != selected);
     }
 
     pub fn reveal(&mut self, day: i64) {
         self.timeline.reveal(day);
         self.show_readout = true;
+    }
+
+    fn toggle_peer(&mut self, i: usize) {
+        if i == self.selected {
+            return;
+        }
+        if let Some(pos) = self.comparisons.iter().position(|&peer| peer == i) {
+            self.comparisons.remove(pos);
+        } else {
+            self.comparisons.push(i);
+        }
+        self.all_layers = false;
+        self.solo = false;
     }
 
     fn latest(&mut self) {
@@ -188,6 +228,11 @@ pub fn configure(mut contexts: EguiContexts) -> Result {
         .insert(0, "Inter".into());
     ctx.set_fonts(fonts);
     ctx.style_mut(|style| {
+        style.visuals.window_fill = PANEL;
+        style.visuals.panel_fill = PANEL;
+        style.visuals.window_stroke = Stroke::new(1_f32, LINE);
+        style.visuals.widgets.noninteractive.fg_stroke = Stroke::new(1_f32, INK);
+        style.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, LINE);
         style.visuals.selection.bg_fill = Color32::from_rgb(51, 84, 75);
         style.visuals.selection.stroke = Stroke::new(1_f32, MINT);
         style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(43, 57, 65);
@@ -209,7 +254,7 @@ fn assets_panel(
 ) {
     egui::SidePanel::right("assets")
         .resizable(false)
-        .exact_width(241.)
+        .exact_width((ctx.content_rect().width() * 0.23).clamp(192., 278.))
         .frame(
             egui::Frame::NONE
                 .fill(PANEL)
@@ -217,7 +262,7 @@ fn assets_panel(
         )
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Assets").size(19.).strong().color(INK));
+                ui.label(RichText::new("Watchlist").size(19.).strong().color(INK));
                 ui.label(label(data.assets.len().to_string()).monospace());
             });
             ui.add_space(6.);
@@ -227,7 +272,7 @@ fn assets_panel(
                     ui.label(label(if view.mode == Mode::Phase {
                         "Inspected phase"
                     } else {
-                        "Window change"
+                        "At cursor · %"
                     }));
                 });
             });
@@ -288,8 +333,9 @@ fn assets_panel(
                                 .at(i, date)
                                 .map(|(_, r)| (degrees(r.degrees), tint(asset)))
                         } else {
-                            chart.windows[i].map(|w| {
-                                let change = w.change(w.last.close);
+                            let date = data.start + Days::new(view.timeline.inspected() as u64);
+                            chart.windows[i].zip(asset.as_of(date)).map(|(w, q)| {
+                                let change = w.change(q.close);
                                 (
                                     pct(change),
                                     if change < 0. {
@@ -817,14 +863,19 @@ pub fn draw(
         };
         s.spacing.item_spacing = if compact { vec2(4., 2.) } else { vec2(8., 4.) };
     });
-    controls::header(ctx, &data, &mut view);
-    controls::sheet(ctx, &data, &mut view);
-    let panels = if view.focus {
+    let browser = cfg!(target_arch = "wasm32");
+    if !browser {
+        controls::header(ctx, &mut view, &mut events);
+        controls::sheet(ctx, &data, &mut view);
+    }
+    let panels = if browser || view.focus {
         Panels::new(false)
     } else {
         view.panels[compact as usize]
     };
-    if (view.mode == Mode::Phase || panels.events) && phases.settings != Some(view.phase) {
+    if (view.mode == Mode::Phase || panels.events || events.is_open() || view.browser_events)
+        && phases.settings != Some(view.phase)
+    {
         phases.calculate(&data, view.phase);
     }
     let dates = view.timeline.dates(&data);
@@ -844,18 +895,20 @@ pub fn draw(
     }
     if panels.inspector && !compact {
         inspection(ctx, &data, &chart, &phases, &mut view);
-    } else if compact && (view.show_readout || panels.inspector) {
+    } else if !browser && compact && !view.focus && (view.show_readout || panels.inspector) {
         controls::readout(ctx, &data, &chart, &phases, &mut view, panels.inspector);
     }
-    if panels.events {
-        events.show(ctx, &data, &phases, &mut view);
+    if panels.events || events.is_open() {
+        events.show(ctx, &data, &phases, &mut view, panels.events);
     }
     if view.selected != selected {
         scaled.clear();
         scaled.extend((0..data.assets.len()).filter(|&i| view.visible(i)));
     }
-    controls::heading(ctx, &data, &chart, &phases, &mut view);
-    controls::navigation(ctx, &data, &mut view, panels.overview);
+    if !browser {
+        controls::heading(ctx, &data, &chart, &phases, &mut view);
+        controls::navigation(ctx, &data, &mut view, panels.overview);
+    }
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE)
         .show(ctx, |ui| {
@@ -874,7 +927,7 @@ pub fn draw(
                     frame.point(Vec3::new(WIDTH / 2., 0., z)).x,
                 )
             };
-            let blocked = view.sheet.is_some() || (panels.events && events.is_open());
+            let blocked = view.sheet.is_some() || events.is_open();
             interact(ui, plot, axis, &mut view, blocked);
             let next = view.timeline.dates(&data);
             if next != dates {

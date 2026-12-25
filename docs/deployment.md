@@ -1,6 +1,6 @@
 # Deploy the browser viewer
 
-Eye runs as one stateless HTTP service. The image contains the Axum server, WebGPU and WebGL2 bundles, portfolio CSVs and the published event archive. Each visitor’s browser performs the FFT calculations and renders the chart. The server can run on a CPU-only instance with a read-only filesystem.
+Eye runs as one stateless HTTP service. The image contains the Axum server, compiled TypeScript and Tailwind assets, WebGPU and WebGL2 bundles, portfolio CSVs and the published event archive. Each visitor’s browser performs the FFT calculations and renders the chart. The server can run on a CPU-only instance with a read-only filesystem.
 
 Refresh historical events before building the image, or include the optional `events/` directory alongside `portfolio.csv` in a mounted snapshot. The server serves the archive as static files. Use `scripts/check-deployment.py --require-events` with the viewer URL to check the index and a shard from each available source type. [Event import and coverage](events.md)
 
@@ -53,7 +53,7 @@ Start an authenticated local proxy for the deployed revision, then open the [pro
 gcloud run services proxy eye --project "$PROJECT_ID" --region "$REGION" --port 8081
 ```
 
-To check the deployment through the proxy, run the smoke test in another terminal. It checks the health endpoint, viewer page, every CSV listed in the manifest and both compressed renderer bundles. Use port 8080 to run the same test against the local container. Open the [WebGL2 viewer](http://127.0.0.1:8081/?renderer=webgl2) to exercise the fallback.
+To check the deployment through the proxy, run the smoke test in another terminal. It checks the health endpoint, viewer page, static controls, every CSV listed in the manifest and both compressed renderer bundles. Use port 8080 to run the same test against the local container. Open the [WebGL2 viewer](http://127.0.0.1:8081/?renderer=webgl2) to exercise the fallback.
 
 ```sh
 python3 scripts/check-deployment.py http://127.0.0.1:8081

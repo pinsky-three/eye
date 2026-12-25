@@ -79,6 +79,12 @@ pub struct EventPanel {
 }
 
 impl EventPanel {
+    pub(super) fn open_browser(&mut self) {
+        self.group = None;
+        self.applied = None;
+        self.open = true;
+    }
+
     pub fn is_open(&self) -> bool {
         self.open
     }
@@ -102,18 +108,7 @@ impl EventPanel {
         }
     }
 
-    pub fn show(
-        &mut self,
-        ctx: &egui::Context,
-        data: &Portfolio,
-        phases: &Phases,
-        view: &mut View,
-    ) {
-        self.archive.poll();
-        let touch = view.compact || ctx.input(|i| i.has_touch_screen());
-        let asset = &data.assets[view.selected];
-        let inspected = data.start + Days::new(view.timeline.inspected() as u64);
-        let (left, right) = view.timeline.dates(data);
+    fn calculate_selected(&mut self, data: &Portfolio, phases: &Phases, view: &View) {
         let key = (view.selected, view.phase);
         if self.asset_settings != Some(key) {
             self.calculated = events::calculate(
@@ -127,6 +122,45 @@ impl EventPanel {
             self.group = None;
             self.selected_id = None;
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn browser_archive(
+        &mut self,
+        data: &Portfolio,
+        phases: &Phases,
+        view: &View,
+    ) -> (&Archive, &[Event]) {
+        self.calculate_selected(data, phases, view);
+        self.archive.poll();
+        let (from, to) = if view.browse_archive {
+            (data.start, data.end)
+        } else {
+            view.timeline.dates(data)
+        };
+        self.archive.ensure(
+            &data.assets[view.selected].symbol,
+            from,
+            to,
+            &[Kind::Calendar, Kind::Filing, Kind::Headline],
+        );
+        (&self.archive, &self.calculated)
+    }
+
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        data: &Portfolio,
+        phases: &Phases,
+        view: &mut View,
+        show_strip: bool,
+    ) {
+        self.archive.poll();
+        let touch = view.compact || ctx.input(|i| i.has_touch_screen());
+        let asset = &data.assets[view.selected];
+        let inspected = data.start + Days::new(view.timeline.inspected() as u64);
+        let (left, right) = view.timeline.dates(data);
+        self.calculate_selected(data, phases, view);
         let sources = [Kind::Calendar, Kind::Filing, Kind::Headline];
         self.archive.ensure(
             &asset.symbol,
@@ -167,6 +201,12 @@ impl EventPanel {
             self.strip_layout = None;
             self.applied = None;
         }
+        if !show_strip {
+            if self.open {
+                self.window(ctx, data, view);
+            }
+            return;
+        }
         egui::TopBottomPanel::bottom("event-strip").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 if ui
@@ -174,9 +214,7 @@ impl EventPanel {
                     .on_hover_text("Search dated observations for this asset")
                     .clicked()
                 {
-                    self.group = None;
-                    self.applied = None;
-                    self.open = true;
+                    self.open_browser();
                 }
                 ui.menu_button("Markers", |ui| {
                     for (kind, enabled) in TYPES.iter().zip(self.marks.iter_mut()) {

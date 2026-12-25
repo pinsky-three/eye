@@ -1,6 +1,6 @@
 # Reading the FFT phase graph
 
-Choose **FFT phase** and select an asset. On phones and in 2D the selected asset is shown on its own until you add a comparison. In desktop 3D, **Solo asset** isolates one ribbon. Open **Settings** to choose the period, window and benchmark. Leave **Benchmark** at **None** to follow the asset’s own cycle. Select a benchmark to see how the timing of two assets compares. Both modes keep the same calendar window as **Price**.
+Choose **FFT phase**. Use **Compare** to select the asset to inspect and add or remove peers. In 3D, **View → Solo** isolates the inspected ribbon. Open **View** to choose the cycle period and window length. Open **Benchmark** in the toolbar to choose a reference. Leave **Benchmark** at **None** to follow the asset’s own cycle. Select a benchmark to see how the timing of two assets compares. Both modes keep the same calendar window as **Price**.
 
 ## What one point means
 
@@ -83,7 +83,7 @@ FieldTrip’s time-frequency analysis tutorial uses a fixed number of cycles per
 
 ## Reading crossings and reversals in Bitcoin
 
-Select **BTC-USD**, **Solo asset**, **Benchmark → None** and a **Window** of 3 cycles. With a **Period** of 512 sessions, the rising ribbon crosses 0° five times in the bundled snapshot. Each dot below marks the first daily close with a positive angle after a negative one. The vertical breaks at ±180° are where the angle wraps around at the trough.
+Select **BTC-USD**, **View → 3D → Solo**, **Benchmark → None** and a **Window** of 3 cycles. With a **Period** of 512 sessions, the rising ribbon crosses 0° five times in the bundled snapshot. Each dot below marks the first daily close with a positive angle after a negative one. The vertical breaks at ±180° are where the angle wraps around at the trough.
 
 ![Bitcoin’s 512-session phase crosses zero on 11 March 2022, 17 August 2023, 5 July 2024, 17 September 2025 and 8 September 2026.](btc-512-zero-crossings.png)
 

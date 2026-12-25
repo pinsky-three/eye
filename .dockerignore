@@ -20,6 +20,11 @@
 !web/
 !web/index.html
 !web/viewer.js
+!web/*.ts
+!web/*.css
+!web/*.json
+!web/*.cjs
+!web/copy-static.mjs
 !data/
 !data/portfolio.csv
 !data/prices/

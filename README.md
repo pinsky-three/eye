@@ -1,6 +1,6 @@
 # Eye
 
-Eye is a Bevy viewer for stocks, ETFs, crypto and FX that runs on the desktop and in a browser. On a phone it opens on 90 calendar days of closing prices in 2D. Larger screens open on the layered 3D FFT phase chart. Both projections share the timeline, inspection date, and analysis settings.
+Eye is a Bevy viewer for stocks, ETFs, crypto and FX that runs on the desktop and in a browser. The bundled dashboard opens with 90 calendar days of VOO and NVDA returns in 2D. Switch between prices and FFT phase in the header or between 2D lines and 3D layers in **View**. Both projections share the comparison group, timeline, inspection date and benchmark.
 
 ## Quick start
 
@@ -18,7 +18,7 @@ The first build downloads and compiles the dependencies, then opens the chart in
 
 ## Run in a browser
 
-From the repository root, install the WebAssembly target and the CLI version matching `Cargo.lock`, build the two browser bundles, and start the Axum server.
+Install Node.js 24 with npm. From the repository root, install the WebAssembly target and the CLI version matching `Cargo.lock`, build the two browser bundles, and start the Axum server.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -27,15 +27,17 @@ cargo install --locked wasm-bindgen-cli --version 0.2.128
 cargo run --locked -p eye-server
 ```
 
-Open the [local viewer](http://127.0.0.1:3000/). The chart, FFT analysis, timeline and inspector all run in the browser. Axum serves the page, the renderer bundle, the portfolio manifest and one CSV per listed asset. The font and ribbon shader are compiled into each bundle. Changing the CSVs takes effect on page reload. Rebuild the bundles after changing the viewer code. The build script accepts an alternate CLI path in `WASM_BINDGEN`.
+Open the [local viewer](http://127.0.0.1:3000/). HTML, TypeScript and Tailwind provide the controls, watchlist, inspector and event browser. The Bevy canvas renders the plots, axes and cursor. Rust loads the price history once, performs the FFT and owns the timeline. UI commands update that same state. Rust sends back cursor readings and settings when they change, plus dated events when requested. Dense 2D price traces retain the endpoints and extrema within each physical pixel column. Inspection always reads the original observations.
+
+To iterate on the web controls, run `npm --prefix web run build` and reload the browser. For Rust chart changes, run `./scripts/build-web.sh --wasm-only`. The full build installs the locked UI dependencies and builds both renderers. The build script accepts an alternate CLI path in `WASM_BINDGEN`. The interactive browser smoke test uses Chromium with the bundled portfolio. With the local server running, use `(cd web && npx playwright-core install chromium && npm run test:browser)`. Set `EYE_URL` to test another local port.
 
 The page checks for a WebGPU adapter before downloading a renderer. With no adapter it selects WebGL2. If the WebGPU device fails during startup, the page reloads once in WebGL2 mode. The server serves compressed bundles to browsers that support gzip. To exercise the fallback directly, open the [WebGL2 viewer](http://127.0.0.1:3000/?renderer=webgl2). For WebGPU outside localhost, serve over HTTPS. [Bevy’s browser renderer notes](https://github.com/bevyengine/bevy/blob/v0.18.1/examples/README.md#webgl2-and-webgpu) · [WebGPU browser requirements](https://developer.mozilla.org/en-US/docs/Web/API/WebGPU_API)
 
-The server defaults to loopback on port 3000. Set `PORT` to listen on all interfaces on that port, or set `EYE_BIND` to override the full listen address. Configure `EYE_DATA_DIR` to serve a different snapshot and `EYE_WASM_DIR` to relocate the generated bundles (default `target/eye-web`). The HTML and bootstrap JavaScript are included in the server binary.
+The server defaults to loopback on port 3000. Set `PORT` to listen on all interfaces on that port, or set `EYE_BIND` to override the full listen address. Configure `EYE_DATA_DIR` to serve a different snapshot and `EYE_WASM_DIR` to relocate the generated bundles (default `target/eye-web`). The generated `ui/` directory sits alongside the two renderer bundles. Axum serves the HTML at `/`, the loader at `/viewer.js` and compiled controls at `/ui/`.
 
 ## Run with Docker
 
-From the repository root, build the image and start the browser viewer. Docker builds the Axum server and both WebAssembly renderers from source. The first build also compiles Bevy.
+From the repository root, build the image and start the browser viewer. Docker builds the TypeScript and Tailwind assets, the Axum server and both WebAssembly renderers from source. The first build also compiles Bevy.
 
 ```sh
 docker build -t eye:local .
@@ -49,20 +51,21 @@ Open the [container viewer](http://127.0.0.1:8080/). The image includes the bund
 | Control | How to use it |
 | --- | --- |
 | **Price / FFT phase** | Choose closing prices or the phase of a cycle in daily log returns. **2D / 3D** changes the rendering in place. |
-| **Assets** | On a phone, tap the ticker above the chart. Select a primary asset and optionally **Compare** up to two others. Compare traces are independent of the FFT benchmark. In desktop 3D the sidebar selects a layer and **Solo asset** isolates it. |
+| **Compare** | Tap **Add** beside any peer to plot it. Tap a ticker in the chart legend or comparison list to inspect it. Selecting a peer keeps the previous primary in the group. In **View → 3D**, choose **Compared**, **Portfolio**, or **Solo**. |
+| **Benchmark** | Pick a reference or **None**. Price shows the difference in cumulative returns in percentage points (pp), using shared closes at the start and inspection date. A later listing starts at its first shared close in the window. FFT shows relative phase and coherence. |
 | **Price scale** | A single 2D line uses the asset’s quoted price (PEN per USD for PEN=X). Compared lines and 3D price layers use percentage change from the last close on or before the visible start, or the first available close for a new listing. |
 | **Inspect** | Tap the plot to inspect a date. The readout shows the actual observation date if it differs, as on an exchange holiday. In FFT it includes amplitude or benchmark coherence. |
 | **Navigate** | Swipe horizontally to pan. Pinch at a date to zoom around it. In 3D, enable **Orbit** to rotate by touch, then turn it off to pan again. On a desktop, scroll to pan and drag a 3D chart to rotate. |
-| **Range** | **+** and **−** zoom, **10Y** fits the available history, and **Latest** returns to the last date at the current zoom. With the timeline overview visible, drag its highlight to pan or its ends to change the range. |
-| **Settings** | Show or hide **Assets**, **Inspector**, **Events**, and **Timeline overview** independently. **Focus** temporarily hides secondary panels. **Exit focus** restores them. Panel choices apply to the current session, with separate compact and wide layouts. |
+| **Range** | Use **1M**, **3M**, **1Y** or **10Y** beside or below the plot. On compact screens the presets and zoom controls are also available in **View**. **+** and **−** zoom, **10Y** fits the available history, and **Latest** returns to the last date at the current zoom. With the timeline overview visible, drag its highlight to pan or its ends to change the range. |
+| **View** | Show or hide **Watchlist**, **Inspector**, **Event markers**, and **Timeline overview** independently. **Focus chart** temporarily hides secondary panels. **Exit focus** restores them. Panel choices apply to the current session, with separate compact and wide layouts. |
 
-In **FFT phase**, open **Settings** to choose a **Period** of 3, 8, 16, 32, 64, 128, 256, 512 or 1,024 observed sessions and a **Window** of 2–8 cycles. Choose **Benchmark** to compare against a reference asset. Gaps indicate unavailable estimates. The angle wraps at ±180°. A brighter trace indicates greater relative amplitude, or greater coherence with a benchmark.
+In **FFT phase**, open **View** to choose a **Period** of 3, 8, 16, 32, 64, 128, 256, 512 or 1,024 observed sessions and a **Window** of 2–8 cycles. Choose **Benchmark** to compare against a reference asset. Gaps indicate unavailable estimates. The angle wraps at ±180°. A brighter trace indicates greater relative amplitude, or greater coherence with a benchmark.
 
 The 3D ribbons fade at both ends of the visible interval. The price ribbon briefly holds the first or last close beyond an asset’s history. The phase ribbon fades only where phase estimates exist.
 
 ## Dates of interest
 
-On phones, enable **Events** in **Settings**. Open **Events** below the chart to find price moves, phase reversals or benchmark correlation changes for the selected asset. Use **Markers** to add routine crossings, disclosures or headlines to the timeline. **Nearby** shows calendar dates and publications within three days of the inspected date. The bundled event archive includes US and Peruvian calendars and eight SEC filing examples. [Rules, Bitcoin walkthrough and historical import commands](docs/events.md)
+Open **Events** in the toolbar to find price moves, phase reversals or benchmark correlation changes for the selected asset. Enable **View → Event markers**, then use **Events → Timeline markers** in the browser or **Markers** on desktop to add routine crossings, disclosures or headlines to the timeline. **Nearby** shows calendar dates and publications within three days of the inspected date. The bundled event archive includes US and Peruvian calendars and eight SEC filing examples. [Rules, Bitcoin walkthrough and historical import commands](docs/events.md)
 
 ## Reading FFT phase
 
@@ -74,7 +77,7 @@ A cycle uses each asset’s observed sessions, including weekends for Bitcoin. C
 
 Follow a dollar through an eight-session toy cycle, then reproduce the VOO and PEN=X benchmark readings from the bundled CSVs. The guide includes the price, daily return, phase and coherence equations. The interactive example opens locally in a browser. [FFT phase guide](docs/fft-phase.md) · [Interactive toy market](docs/reading-a-phase-cycle.html)
 
-To compare window lengths, select **BTC-USD** in **FFT phase**. In desktop 3D, turn on **Solo asset**. Open **Settings**, set **Period** to **512 sessions** and inspect **25 Sep 2023**. Switch **Window** between 2, 3 and 4 cycles to see how much the phase depends on the lookback. [Worked Bitcoin example](docs/fft-phase.md#choosing-how-many-cycles-to-use)
+To compare window lengths, select **BTC-USD** in **FFT phase**. To isolate it in 3D, choose **View → Solo**. In **View**, set **Period** to **512 sessions** and inspect **25 Sep 2023**. Switch **Window** between 2, 3 and 4 cycles to see how much the phase depends on the lookback. [Worked Bitcoin example](docs/fft-phase.md#choosing-how-many-cycles-to-use)
 
 ## Bundled snapshot
 

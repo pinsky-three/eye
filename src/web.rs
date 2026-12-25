@@ -34,6 +34,15 @@ pub async fn load_snapshot() -> Result<BrowserPortfolio, JsError> {
 
 #[wasm_bindgen]
 impl BrowserPortfolio {
+    pub fn catalog(&self) -> String {
+        let assets: Vec<_> = self.0.assets.iter().map(|asset| serde_json::json!({
+            "symbol":asset.symbol, "name":asset.name, "currency":asset.currency, "category":asset.category,
+            "color":format!("#{:02x}{:02x}{:02x}",asset.rgb[0],asset.rgb[1],asset.rgb[2])
+        })).collect();
+        serde_json::json!({"assets":assets,"start":self.0.start,"end":self.0.end,
+            "periods":crate::phase::PERIODS,"cycles":crate::phase::WINDOW_CYCLES.collect::<Vec<_>>()}).to_string()
+    }
+
     pub fn start(self) {
         // egui's first pass can precede winit's initial resize notification.
         let size = web_sys::window()

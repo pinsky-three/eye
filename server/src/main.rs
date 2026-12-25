@@ -1,6 +1,6 @@
-use axum::{Router, http::header, response::Html, routing::get};
+use axum::{Router, routing::get};
 use std::{net::SocketAddr, path::PathBuf};
-use tower_http::services::ServeDir;
+use tower_http::services::{ServeDir, ServeFile};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -28,6 +28,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+    let controls = bundles.join("ui");
+    for file in [
+        "index.html",
+        "viewer.js",
+        "dashboard.js",
+        "model.js",
+        "event-list.js",
+        "timeline.js",
+        "dashboard.css",
+        "inter.ttf",
+    ] {
+        if !controls.join(file).is_file() {
+            return Err(
+                format!("Missing browser control asset {file}. Run scripts/build-web.sh.").into(),
+            );
+        }
+    }
     if !data.join("portfolio.csv").is_file() || !data.join("prices").is_dir() {
         return Err(format!(
             "Expected portfolio.csv and prices/ under {}",
@@ -37,19 +54,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let app = Router::new()
         .route("/healthz", get(|| async { "ok\n" }))
-        .route(
-            "/",
-            get(|| async { Html(include_str!("../../web/index.html")) }),
-        )
-        .route(
-            "/viewer.js",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                    include_str!("../../web/viewer.js"),
-                )
-            }),
-        )
+        .route_service("/", ServeFile::new(controls.join("index.html")))
+        .route_service("/viewer.js", ServeFile::new(controls.join("viewer.js")))
+        .nest_service("/ui", ServeDir::new(controls))
         .nest_service("/wasm", ServeDir::new(bundles).precompressed_gzip())
         .nest_service("/data", ServeDir::new(data));
     let listener = tokio::net::TcpListener::bind(address).await?;

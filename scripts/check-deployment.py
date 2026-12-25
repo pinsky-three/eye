@@ -61,6 +61,13 @@ def check_deployment(base_url, require_events=False):
         if not response.read(1):
             raise ValueError("Empty viewer bootstrap")
 
+    for name, mime in [("dashboard.js", "javascript"), ("model.js", "javascript"),
+                       ("event-list.js", "javascript"), ("timeline.js", "javascript"), ("dashboard.css", "text/css"),
+                       ("inter.ttf", "font")]:
+        with get("/ui/" + name) as response:
+            if mime not in response.headers.get_content_type() or not response.read(1):
+                raise ValueError(f"Missing or invalid browser control asset: {name}")
+
     with get("/data/portfolio.csv") as response:
         rows = csv.DictReader(io.TextIOWrapper(response, encoding="utf-8"))
         symbols = [row["symbol"] for row in rows]

@@ -73,7 +73,15 @@ fn run(portfolio: Portfolio, data_root: std::path::PathBuf, size: (u32, u32)) ->
     let plugins = plugins.disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>();
     let mut app = App::new();
     #[cfg(target_arch = "wasm32")]
-    app.add_systems(Last, web::notify_ready.run_if(run_once));
+    app.add_systems(Startup, ui::browser::connect_wakeup)
+        .add_systems(
+            EguiPrimaryContextPass,
+            (
+                ui::browser::apply.before(ui::draw),
+                ui::browser::publish.after(ui::draw),
+            ),
+        )
+        .add_systems(Last, web::notify_ready.run_if(run_once));
     app.insert_resource(ui::View::new(&portfolio, size))
         .insert_resource(event_ui::EventPanel::new(data_root))
         .insert_resource(scene::Chart::new(&portfolio))
